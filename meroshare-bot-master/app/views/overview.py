@@ -69,9 +69,10 @@ def render_overview(
                 st.session_state.cdsc_issues = fetched_issues
 
     issues: List[Dict[str, Any]] = st.session_state.get("cdsc_issues", [])
+    sorted_issues = sorted(issues, key=lambda x: not x.get("is_general_public", False))
 
-    if issues:
-        for idx, issue in enumerate(issues):
+    if sorted_issues:
+        for idx, issue in enumerate(sorted_issues):
             is_gp = issue.get("is_general_public", False)
             badge_color: Literal["green", "orange"] = "green" if is_gp else "orange"
             target_group = issue.get("target_group", "General Public")

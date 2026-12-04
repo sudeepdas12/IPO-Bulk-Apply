@@ -247,6 +247,59 @@ def test_cdsc_issue_scraper():
         assert "sub_ratio" in first
 
 
+def test_bulk_add_accounts_single_atomic_write():
+    """Verify AccountManager.bulk_add_accounts validates, deduplicates, and saves atomically in one write."""
+    with tempfile.NamedTemporaryFile(mode="w", suffix=".txt", delete=False) as tf:
+        tf.write("Name,CapitalID,Username,Password,Bank,Kitta,CRN,TXN_PIN,Branch,Company\n")
+        vault_path = Path(tf.name)
+
+    try:
+        mgr = AccountManager(file_path=vault_path)
+        batch = [
+            {
+                "name": "Nir Pradhan",
+                "capital_id": "13016500",
+                "username": "00540294",
+                "password": "Pass123",
+                "bank": "Garima bikas bank ltd.",
+                "kitta": "10",
+                "crn": "867066",
+                "txn_pin": "1234",
+            },
+            {
+                "name": "Nir Duplicate",
+                "capital_id": "13016500",
+                "username": "00540294",
+                "password": "Pass123",
+                "bank": "Garima bikas bank ltd.",
+                "kitta": "10",
+                "crn": "867066",
+                "txn_pin": "1234",
+            },
+            {
+                "name": "Ishwari Pokharel",
+                "capital_id": "13016500",
+                "username": "01859151",
+                "password": "Pass456",
+                "bank": "Lumbini bikas Bank Ltd.",
+                "kitta": "10",
+                "crn": "31202704661",
+                "txn_pin": "1234",
+            },
+        ]
+        added, skipped_dups, errors = mgr.bulk_add_accounts(batch)
+        assert added == 2
+        assert skipped_dups == 1
+        assert errors == []
+        loaded = mgr.load_accounts()
+        assert len(loaded) == 2
+        assert loaded[0]["username"] == "00540294"
+        assert loaded[1]["username"] == "01859151"
+    finally:
+        if vault_path.exists():
+            vault_path.unlink()
+
+
 if __name__ == "__main__":
     print("Running component tests...")
     test_account_validation()

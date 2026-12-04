@@ -288,6 +288,37 @@ class AccountManager:
         self.save_accounts(accounts)
         return True, "Account added successfully."
 
+    def bulk_add_accounts(self, new_accounts: List[Dict[str, Any]]) -> Tuple[int, int, List[str]]:
+        """Validate, deduplicate, and atomically append multiple accounts in a single write."""
+        existing = self.load_accounts()
+        existing_keys = {
+            (str(a.get("capital_id", "")).strip(), str(a.get("username", "")).strip().lower())
+            for a in existing
+        }
+
+        added = 0
+        skipped_dups = 0
+        errors: List[str] = []
+
+        for idx, acc in enumerate(new_accounts, start=1):
+            is_valid, errs = self.validate_account(acc)
+            if not is_valid:
+                errors.append(f"Row #{idx} ({acc.get('name', 'Unknown')}): {'; '.join(errs)}")
+                continue
+            cap_id = str(acc.get("capital_id", "")).strip()
+            uname = str(acc.get("username", "")).strip().lower()
+            key = (cap_id, uname)
+            if key in existing_keys:
+                skipped_dups += 1
+                continue
+            existing_keys.add(key)
+            existing.append(acc)
+            added += 1
+
+        if added > 0:
+            self.save_accounts(existing)
+        return added, skipped_dups, errors
+
     def update_account(self, index: int, updated: Dict[str, Any]) -> Tuple[bool, str]:
         """Update an existing account by its list index."""
         # Check if secrets were left masked; restore them before validation if needed

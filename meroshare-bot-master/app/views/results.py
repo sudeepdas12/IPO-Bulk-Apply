@@ -13,6 +13,7 @@ from bot.account_manager import AccountManager
 from bot.api_client import MeroshareAPIClient
 from bot.cdsc_browser_checker import CDSCBrowserChecker
 from bot.cooldown_manager import CooldownManager
+from bot.executor import is_ip_cooldown_signal
 from bot.ipo_result_checker import IPOResultChecker
 
 logger = logging.getLogger(__name__)
@@ -296,12 +297,7 @@ def render_allotment_results(
                 msg = str(res_info.get("message", ""))
                 status_code = str(res_info.get("status", ""))
 
-                is_cooldown_hit = (
-                    status_code == "IP_COOLDOWN"
-                    or "cooldown" in msg.lower()
-                    or "firewall" in msg.lower()
-                    or "rejected" in msg.lower()
-                )
+                is_cooldown_hit = is_ip_cooldown_signal(status_code, msg)
 
                 # Canonical UI status
                 if allotted:

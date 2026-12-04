@@ -2,14 +2,16 @@
 
 from __future__ import annotations
 
-import datetime
+import contextlib
+import json
 import logging
 import random
 import re
 import shutil
 import tempfile
+import threading
 import time
-from typing import Any, Dict, List, Optional, Tuple
+from typing import Any, Dict, Iterator, List, Optional, Tuple
 
 import requests
 
@@ -35,7 +37,142 @@ class MeroshareAPIClient:
         self.retry_backoff = retry_backoff
         self._capitals_cache: Optional[List[Dict[str, Any]]] = None
         self.session: Any = None
+        self._local = threading.local()
         self._init_session()
+
+    @staticmethod
+    def is_waf_rejected(status_code: int, text: str, content_type: str = "") -> bool:
+        """Detect F5 BIG-IP ASM WAF rejection or non-JSON HTML challenge responses."""
+        if status_code in (403, 429):
+            return True
+        lower = (text or "").lower()
+        if any(
+            marker in lower
+            for marker in (
+                "request rejected",
+                "the requested url was rejected",
+                "please consult with your administrator",
+                "bobcmn",
+                "tspd",
+            )
+        ):
+            return True
+        stripped = (text or "").lstrip()
+        if "text/html" in (content_type or "").lower() and stripped and not stripped.startswith(("{", "[")):
+            return True
+        if stripped.startswith("<") and not stripped.startswith(("{", "[")):
+            return True
+        return False
+
+    @staticmethod
+    def _launch_headless_playwright_browser(playwright_inst: Any) -> Any:
+        """Launch Chromium via Playwright, falling back to discovered Chrome/Edge/bundled executable."""
+        launch_args = ["--no-sandbox", "--disable-dev-shm-usage", "--disable-gpu"]
+        try:
+            return playwright_inst.chromium.launch(headless=True, args=launch_args)
+        except Exception:
+            from bot.cdsc_browser_checker import find_browser_executable
+
+            exe = find_browser_executable()
+            if exe:
+                return playwright_inst.chromium.launch(executable_path=exe, headless=True, args=launch_args)
+            raise
+
+    @contextlib.contextmanager
+    def browser_session(self) -> Iterator[None]:
+        """
+        Scope a lazy, thread-local Playwright browser page on https://meroshare.cdsc.com.np/
+        for the current batch so F5 WAF-protected endpoints share one browser session cleanly.
+        """
+        prev_state = getattr(self._local, "session_state", None)
+        state: Dict[str, Any] = {"active": True, "pw": None, "browser": None, "page": None}
+        self._local.session_state = state
+        try:
+            yield
+        finally:
+            self._close_thread_browser_state(state)
+            self._local.session_state = prev_state
+
+    @staticmethod
+    def _close_thread_browser_state(state: Optional[Dict[str, Any]]) -> None:
+        if not state:
+            return
+        for key, method in (("page", "close"), ("browser", "close"), ("pw", "stop")):
+            obj = state.get(key)
+            if obj is not None:
+                try:
+                    getattr(obj, method)()
+                except Exception:
+                    pass
+                state[key] = None
+
+    def _ensure_thread_browser_page(self) -> Tuple[Any, bool]:
+        """Return (page, should_close_after_call) using the current thread's batch page if active."""
+        state = getattr(self._local, "session_state", None)
+        if state and state.get("active"):
+            page = state.get("page")
+            if page is not None:
+                try:
+                    if not page.is_closed():
+                        return page, False
+                except Exception:
+                    pass
+            from playwright.sync_api import sync_playwright
+
+            pw = sync_playwright().start()
+            browser = self._launch_headless_playwright_browser(pw)
+            page = browser.new_page()
+            page.goto("https://meroshare.cdsc.com.np/#/login", wait_until="domcontentloaded", timeout=30000)
+            state["pw"] = pw
+            state["browser"] = browser
+            state["page"] = page
+            return page, False
+
+        from playwright.sync_api import sync_playwright
+
+        pw = sync_playwright().start()
+        browser = self._launch_headless_playwright_browser(pw)
+        page = browser.new_page()
+        page.goto("https://meroshare.cdsc.com.np/#/login", wait_until="domcontentloaded", timeout=30000)
+        # Attach cleanup references via temp tuple stored on thread local for clean teardown
+        self._local.ephemeral = (pw, browser, page)
+        return page, True
+
+    def _browser_fetch(
+        self,
+        method: str,
+        url: str,
+        token: Optional[str] = None,
+        json_payload: Optional[Dict[str, Any]] = None,
+    ) -> Tuple[int, str]:
+        """Execute HTTP fetch inside genuine Chromium origin (bypasses F5 BIG-IP ASM JS challenges)."""
+        fetch_script = """async ([method, url, token, bodyStr]) => {
+            const headers = { 'Accept': 'application/json, text/plain, */*' };
+            if (token) headers['Authorization'] = token;
+            const opts = { method: method, headers: headers };
+            if (bodyStr !== null) {
+                headers['Content-Type'] = 'application/json';
+                opts.body = bodyStr;
+            }
+            const res = await fetch(url, opts);
+            const text = await res.text();
+            return { status: res.status, text: text };
+        }"""
+        page, ephemeral = self._ensure_thread_browser_page()
+        try:
+            body_str = json.dumps(json_payload) if json_payload is not None else None
+            res = page.evaluate(fetch_script, [method.upper(), url, token, body_str])
+            return int(res.get("status", 0)), str(res.get("text", ""))
+        finally:
+            if ephemeral:
+                pw, browser, pg = getattr(self._local, "ephemeral", (None, None, None))
+                self._local.ephemeral = (None, None, None)
+                for obj, m in ((pg, "close"), (browser, "close"), (pw, "stop")):
+                    if obj is not None:
+                        try:
+                            getattr(obj, m)()
+                        except Exception:
+                            pass
 
     def _init_session(self) -> None:
         """Initialize or reset HTTP session with authentic Chrome impersonation."""
@@ -175,7 +312,7 @@ class MeroshareAPIClient:
         try:
             resp = self._request_with_retry("POST", url, json_payload=payload)
             if resp.status_code == 200:
-                if "Request Rejected" in resp.text or "The requested URL was rejected" in resp.text:
+                if self.is_waf_rejected(resp.status_code, resp.text, resp.headers.get("content-type", "")):
                     CooldownManager().record_cooldown("CDSC Firewall rejected login request (Temporary IP cooldown)")
                     return False, "CDSC Firewall rejected login request (Temporary IP cooldown)", None
 
@@ -237,49 +374,134 @@ class MeroshareAPIClient:
         """Fetch all currently open IPO / FPO / Right share issues."""
         url = f"{BASE_URL}/meroShare/companyShare/applicableIssue/"
         headers = {"Authorization": token}
-        today = datetime.date.today().strftime("%Y-%m-%d")
         payload: Dict[str, Any] = {
-            "filterDate": today,
-            "filterCompanyWithOptions": True,
+            "filterFieldParams": [
+                {"key": "companyIssue.companyISIN.script", "alias": "Scrip"},
+                {"key": "companyIssue.companyISIN.company.name", "alias": "Company Name"},
+                {"key": "companyIssue.assignedToClient.name", "value": "", "alias": "Issue Manager"},
+            ],
             "page": 1,
             "size": 50,
-            "searchWord": "",
+            "searchRoleViewConstants": "VIEW_APPLICABLE_SHARE",
+            "filterDateParams": [
+                {"key": "minIssueOpenDate", "condition": "", "alias": "", "value": ""},
+                {"key": "maxIssueCloseDate", "condition": "", "alias": "", "value": ""},
+            ],
         }
 
         try:
             resp = self._request_with_retry("POST", url, headers=headers, json_payload=payload, timeout=45)
-            if resp.status_code == 200:
-                body_str = resp.text.strip()
-                if "rejected" not in body_str.lower() and (body_str.startswith("{") or body_str.startswith("[")):
-                    data = resp.json()
+            ctype = resp.headers.get("content-type", "") if hasattr(resp, "headers") and isinstance(resp.headers, dict) else ""
+            waf_blocked = self.is_waf_rejected(resp.status_code, resp.text, ctype)
+            if resp.status_code == 200 and not waf_blocked:
+                data = resp.json()
+                if isinstance(data, dict):
+                    obj = data.get("object", [])
+                    return obj if isinstance(obj, list) else []
+                elif isinstance(data, list):
+                    return data
+
+            if waf_blocked:
+                logger.info("applicableIssue blocked by F5 WAF on direct REST; retrying via browser fetch...")
+                b_status, b_text = self._browser_fetch("POST", url, token=token, json_payload=payload)
+                if b_status == 200 and not self.is_waf_rejected(b_status, b_text):
+                    data = json.loads(b_text)
                     if isinstance(data, dict):
                         obj = data.get("object", [])
                         return obj if isinstance(obj, list) else []
                     elif isinstance(data, list):
                         return data
+                if self.is_waf_rejected(b_status, b_text):
+                    raise MeroshareNetworkError("CDSC Firewall rejected applicableIssue request (Temporary IP cooldown)")
+
             logger.warning("applicableIssue responded with status %d: %s", resp.status_code, resp.text[:120])
+        except MeroshareNetworkError:
+            raise
         except Exception as exc:
             logger.warning("Could not retrieve applicable issues via API: %s", exc)
         return []
 
-    def get_banks(self, token: str) -> List[Dict[str, Any]]:
-        """Fetch user's registered CRN bank accounts."""
+    def get_banks(self, token: str, include_details: bool = True) -> List[Dict[str, Any]]:
+        """Fetch user's registered CRN bank accounts and optionally attach /bank/{id} linked accounts."""
         url = f"{BASE_URL}/meroShare/bank/"
         headers = {"Authorization": token}
+        banks_list: List[Dict[str, Any]] = []
         try:
             resp = self._request_with_retry("GET", url, headers=headers)
-            if resp.status_code == 200:
+            if resp.status_code == 200 and not self.is_waf_rejected(resp.status_code, resp.text):
                 data = resp.json()
                 if isinstance(data, list):
-                    return data
-                elif isinstance(data, dict) and "object" in data:
-                    obj = data["object"]
-                    return obj if isinstance(obj, list) else []
-            logger.warning("bank endpoint responded with status %d", resp.status_code)
+                    banks_list = data
+                elif isinstance(data, dict) and isinstance(data.get("object"), list):
+                    banks_list = data["object"]
+            elif self.is_waf_rejected(resp.status_code, resp.text):
+                b_status, b_text = self._browser_fetch("GET", url, token=token)
+                if b_status == 200 and not self.is_waf_rejected(b_status, b_text):
+                    data = json.loads(b_text)
+                    if isinstance(data, list):
+                        banks_list = data
+                    elif isinstance(data, dict) and isinstance(data.get("object"), list):
+                        banks_list = data["object"]
+            else:
+                logger.warning("bank endpoint responded with status %d", resp.status_code)
         except Exception as exc:
             logger.error("Error retrieving banks: %s", exc)
             raise MeroshareNetworkError(f"Could not load bank accounts: {exc}") from exc
+
+        if include_details and banks_list:
+            for b in banks_list:
+                if isinstance(b, dict) and b.get("id") is not None and "_linked_accounts" not in b:
+                    b["_linked_accounts"] = self.get_bank_details(token, int(b["id"]))
+        return banks_list
+
+    def get_bank_details(self, token: str, bank_id: int) -> List[Dict[str, Any]]:
+        """Fetch linked bank account numbers, branch IDs, and customer IDs for a bank ID (/api/meroShare/bank/{bank_id})."""
+        url = f"{BASE_URL}/meroShare/bank/{int(bank_id)}"
+        headers = {"Authorization": token}
+        try:
+            resp = self._request_with_retry("GET", url, headers=headers)
+            if resp.status_code == 200 and not self.is_waf_rejected(resp.status_code, resp.text):
+                data = resp.json()
+                if isinstance(data, list):
+                    return data
+                if isinstance(data, dict):
+                    return [data]
+            elif self.is_waf_rejected(resp.status_code, resp.text):
+                b_status, b_text = self._browser_fetch("GET", url, token=token)
+                if b_status == 200 and not self.is_waf_rejected(b_status, b_text):
+                    data = json.loads(b_text)
+                    if isinstance(data, list):
+                        return data
+                    if isinstance(data, dict):
+                        return [data]
+            logger.warning("bank/%s responded with status %d", bank_id, resp.status_code)
+        except Exception as exc:
+            logger.warning("Could not load bank account details for bank %s: %s", bank_id, exc)
         return []
+
+    def check_customer_can_apply(self, token: str, company_share_id: int, demat: str) -> Tuple[bool, str]:
+        """Verify customer eligibility for a share issue (/api/meroShare/applicantForm/customerType/{id}/{demat})."""
+        if not demat:
+            return True, ""
+        url = f"{BASE_URL}/meroShare/applicantForm/customerType/{int(company_share_id)}/{demat}"
+        headers = {"Authorization": token}
+        try:
+            resp = self._request_with_retry("GET", url, headers=headers)
+            status_code = resp.status_code
+            text = resp.text
+            if self.is_waf_rejected(status_code, text):
+                status_code, text = self._browser_fetch("GET", url, token=token)
+            try:
+                data = json.loads(text)
+            except Exception:
+                data = {}
+            msg = str(data.get("message", "")).strip() if isinstance(data, dict) else ""
+            if status_code in (200, 202):
+                return True, msg or "Customer can apply."
+            return False, msg or f"Customer ineligible (status {status_code})"
+        except Exception as exc:
+            logger.warning("Could not verify customer eligibility for %s: %s", company_share_id, exc)
+            return True, ""
 
     def get_portfolio_via_browser(
         self,
@@ -458,15 +680,41 @@ class MeroshareAPIClient:
             password=pwd,
         )
 
-    def check_application_status(self, token: str, company_share_id: int) -> Optional[Dict[str, Any]]:
-        """Check if user has already applied or get application status."""
+    def check_application_status(
+        self, token: str, company_share_id: int, demat: str = ""
+    ) -> Optional[Dict[str, Any]]:
+        """Check if user has already applied or get application/eligibility status."""
         url = f"{BASE_URL}/meroShare/applicantForm/active/{company_share_id}"
         headers = {"Authorization": token}
         try:
             resp = self._request_with_retry("GET", url, headers=headers)
-            if resp.status_code == 200:
+            if resp.status_code == 200 and not self.is_waf_rejected(resp.status_code, resp.text):
                 data = resp.json()
                 return data if isinstance(data, dict) else None
+            if self.is_waf_rejected(resp.status_code, resp.text):
+                # Check active/search/ via browser fetch to find applied forms for this companyShareId
+                search_url = f"{BASE_URL}/meroShare/applicantForm/active/search/"
+                search_payload = {
+                    "filterFieldParams": [
+                        {"key": "companyShare.companyIssue.companyISIN.script", "alias": "Scrip"},
+                        {"key": "companyShare.companyIssue.companyISIN.company.name", "alias": "Company Name"},
+                    ],
+                    "page": 1,
+                    "size": 50,
+                    "searchRoleViewConstants": "VIEW_APPLICANT_FORM_COMPLETE",
+                    "filterDateParams": [],
+                }
+                b_status, b_text = self._browser_fetch("POST", search_url, token=token, json_payload=search_payload)
+                if b_status == 200 and not self.is_waf_rejected(b_status, b_text):
+                    sdata = json.loads(b_text)
+                    items = sdata.get("object", []) if isinstance(sdata, dict) else []
+                    for item in items:
+                        if int(item.get("companyShareId", 0)) == int(company_share_id):
+                            return item
+                if demat:
+                    can_apply, reason = self.check_customer_can_apply(token, company_share_id, demat)
+                    if not can_apply:
+                        return {"actionStatus": "ineligible", "statusName": reason or "NOT_ELIGIBLE"}
         except Exception as exc:
             logger.warning("Could not check application status for company %s: %s", company_share_id, exc)
         return None
@@ -474,6 +722,24 @@ class MeroshareAPIClient:
     def get_application_report(self, token: str, company_share_id: int) -> Optional[Dict[str, Any]]:
         """Get official application report and allotment status across applied issues."""
         status = self.check_application_status(token, company_share_id)
+        if status and status.get("applicantFormId"):
+            # Fetch detail report if we have applicantFormId
+            detail_url = f"{BASE_URL}/meroShare/applicantForm/report/detail/{status['applicantFormId']}"
+            try:
+                d_resp = self._request_with_retry("GET", detail_url, headers={"Authorization": token})
+                if d_resp.status_code == 200 and not self.is_waf_rejected(d_resp.status_code, d_resp.text):
+                    d_json = d_resp.json()
+                    if isinstance(d_json, dict):
+                        return d_json
+                elif self.is_waf_rejected(d_resp.status_code, d_resp.text):
+                    b_status, b_text = self._browser_fetch("GET", detail_url, token=token)
+                    if b_status == 200 and not self.is_waf_rejected(b_status, b_text):
+                        d_json = json.loads(b_text)
+                        if isinstance(d_json, dict):
+                            return d_json
+            except Exception:
+                pass
+            return status
         if status:
             return status
         url = f"{BASE_URL}/meroShare/applicantForm/report/"
@@ -481,7 +747,7 @@ class MeroshareAPIClient:
         payload: Dict[str, Any] = {"page": 1, "size": 50, "filterDate": "", "searchWord": ""}
         try:
             resp = self._request_with_retry("POST", url, headers=headers, json_payload=payload, timeout=45)
-            if resp.status_code == 200:
+            if resp.status_code == 200 and not self.is_waf_rejected(resp.status_code, resp.text):
                 data = resp.json()
                 items = data.get("object", []) if isinstance(data, dict) else (data if isinstance(data, list) else [])
                 for item in items:
@@ -500,60 +766,83 @@ class MeroshareAPIClient:
         kitta: int,
         crn: str,
         txn_pin: str,
+        share_criteria_id: Optional[int] = None,
     ) -> Tuple[bool, str]:
         """
-        Submit the IPO application via REST API.
+        Submit the IPO application via Meroshare REST API (/api/meroShare/applicantForm/share/apply),
+        with transparent Chromium fetch fallback when F5 BIG-IP ASM WAF challenges direct HTTP POSTs.
         Returns: (success: bool, status_message: str)
         """
-        url = f"{BASE_URL}/meroShare/applicantForm/"
+        url = f"{BASE_URL}/meroShare/applicantForm/share/apply"
         headers = {"Authorization": token}
 
-        demat = user_details.get("demat") or user_details.get("boid") or ""
-        boid = user_details.get("boid") or demat
-        customer_id = user_details.get("id") or user_details.get("customerId") or 0
+        demat = str(user_details.get("demat") or user_details.get("boid") or "").strip()
+        boid = str(user_details.get("boid") or demat).strip()
+        bank_id = bank_info.get("bankId") or bank_info.get("id")
+        customer_id = (
+            bank_info.get("customerId")
+            or bank_info.get("bankCustomerId")
+            or user_details.get("id")
+            or user_details.get("customerId")
+            or 0
+        )
 
         account_number = bank_info.get("accountNumber") or bank_info.get("accountNo") or ""
-        bank_code = bank_info.get("bankCode") or bank_info.get("code") or ""
-        account_branch_id = bank_info.get("accountBranchId") or bank_info.get("branchId") or bank_info.get("id")
+        account_branch_id = bank_info.get("accountBranchId") or bank_info.get("branchId") or bank_id
+        account_type_id = bank_info.get("accountTypeId") or 1
 
         payload: Dict[str, Any] = {
-            "demat": str(demat),
-            "boid": str(boid),
+            "demat": demat,
+            "boid": boid,
             "accountNumber": str(account_number),
             "customerId": customer_id,
             "appliedKitta": str(kitta),
             "crnNumber": str(crn).strip(),
-            "bankCode": str(bank_code),
+            "bankId": bank_id,
             "companyShareId": int(company_share_id),
             "accountBranchId": account_branch_id,
-            "pin": str(txn_pin).strip(),
+            "transactionPIN": str(txn_pin).strip(),
+            "accountTypeId": account_type_id,
         }
+        if share_criteria_id is not None:
+            payload["shareCriteriaId"] = share_criteria_id
 
         try:
             resp = self._request_with_retry("POST", url, headers=headers, json_payload=payload, timeout=45)
+            status_code = resp.status_code
+            resp_text = resp.text
 
-            # Response handling
-            if resp.status_code in (200, 201):
+            if self.is_waf_rejected(status_code, resp_text):
+                logger.info("apply endpoint blocked by F5 WAF on direct REST; retrying via browser fetch...")
+                status_code, resp_text = self._browser_fetch("POST", url, token=token, json_payload=payload)
+                if self.is_waf_rejected(status_code, resp_text):
+                    return False, "CDSC Firewall rejected request (Temporary IP cooldown)"
+
+            if status_code in (200, 201):
                 try:
-                    data = resp.json()
-                    msg = data.get("message", "Share Applied Successfully")
+                    data = json.loads(resp_text) if resp_text.lstrip().startswith("{") else resp.json()
+                    msg = data.get("message", "Share Applied Successfully") if isinstance(data, dict) else "Share Applied Successfully"
                     return True, str(msg)
                 except Exception:
                     return True, "Share Applied Successfully"
 
-            # Parse error
-            err_text = resp.text
-            match = re.search(r"<message>(.*?)</message>", err_text)
+            # Parse JSON / list / XML error
+            err_msg: Any = resp_text[:200]
+            match = re.search(r"<message>(.*?)</message>", resp_text)
             if match:
-                msg = match.group(1)
+                err_msg = match.group(1)
             else:
                 try:
-                    err_json = resp.json()
-                    msg = err_json.get("message") or err_json.get("error") or str(err_json)
+                    err_json = json.loads(resp_text)
+                    if isinstance(err_json, dict):
+                        err_msg = err_json.get("message") or err_json.get("error") or str(err_json)
+                    elif isinstance(err_json, list):
+                        msgs = [str(item.get("message", item)) if isinstance(item, dict) else str(item) for item in err_json]
+                        err_msg = "; ".join(msgs)
                 except Exception:
-                    msg = err_text[:150]
+                    pass
 
-            msg_str = str(msg)
+            msg_str = str(err_msg)
             if re.search(r"\balready\b|duplicate|previous|applied", msg_str, re.IGNORECASE):
                 return False, f"Already Applied: {msg_str}"
             if re.search(r"balance|insufficient", msg_str, re.IGNORECASE):
@@ -563,7 +852,7 @@ class MeroshareAPIClient:
             if re.search(r"pin", msg_str, re.IGNORECASE):
                 return False, f"Invalid PIN: {msg_str}"
 
-            return False, f"Application rejected ({resp.status_code}): {msg_str}"
+            return False, f"Application declined ({status_code}): {msg_str}"
         except MeroshareNetworkError as exc:
             return False, f"Application network error: {exc.message}"
         except Exception as exc:

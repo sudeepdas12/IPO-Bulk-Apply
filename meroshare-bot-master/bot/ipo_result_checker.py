@@ -356,7 +356,9 @@ class IPOResultChecker:
 
         ok, msg, token = api_client.login(cap, usr, pwd)
         if not ok or not token:
-            if "cooldown" in msg.lower() or "firewall" in msg.lower() or "rejected" in msg.lower():
+            from bot.executor import is_ip_cooldown_signal
+
+            if is_ip_cooldown_signal("", msg):
                 return {
                     "name": name,
                     "boid": boid,

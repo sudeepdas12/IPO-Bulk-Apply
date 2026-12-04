@@ -14,6 +14,7 @@ import streamlit as st
 from bot.account_manager import AccountManager
 from bot.api_client import MeroshareAPIClient
 from bot.cooldown_manager import CooldownManager
+from bot.executor import is_ip_cooldown_signal
 
 logger = logging.getLogger(__name__)
 
@@ -196,7 +197,7 @@ def _execute_portfolio_sync(accounts: List[Dict[str, Any]], api_client: Meroshar
             ok, msg, token = api_client.login(cap_id, user, pwd)
             if not ok or not token:
                 fail_count += 1
-                is_cooldown = "cooldown" in msg.lower() or "firewall" in msg.lower() or "rejected" in msg.lower()
+                is_cooldown = is_ip_cooldown_signal("", msg)
                 acc_status = "IP_COOLDOWN" if is_cooldown else "FAILED"
 
                 account_breakdown.append({

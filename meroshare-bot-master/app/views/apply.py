@@ -2,7 +2,9 @@
 
 from __future__ import annotations
 
+import configparser
 import time
+from pathlib import Path
 from typing import Any, Dict, List, Literal
 
 import streamlit as st
@@ -10,13 +12,31 @@ import streamlit as st
 from bot.account_manager import AccountManager
 from bot.cdsc_issue_scraper import CDSCIssueScraper
 from bot.cooldown_manager import CooldownManager
-from bot.executor import IPOExecutor
+from bot.executor import IPOExecutor, is_ip_cooldown_signal
 from bot.history_manager import HistoryManager
 from bot.models import ResultState
 from bot.notifications import send_run_summary
 
 IP_COOLDOWN_STATUS = "IP_COOLDOWN"
 DEFERRED_IP_COOLDOWN_STATUS = "DEFERRED_IP_COOLDOWN"
+
+
+def _get_saved_engine_index() -> int:
+    candidates = [
+        Path.cwd() / "config.ini",
+        Path.cwd() / "meroshare-bot-master" / "config.ini",
+        Path(__file__).resolve().parent.parent.parent / "config.ini",
+    ]
+    cfg_path = next((p for p in candidates if p.exists()), None)
+    if cfg_path:
+        try:
+            cp = configparser.ConfigParser()
+            cp.read(str(cfg_path), encoding="utf-8")
+            if "playwright" in cp.get("general", "engine", fallback="api").lower():
+                return 1
+        except Exception:
+            pass
+    return 0
 
 
 def render_apply_workflow(
@@ -84,12 +104,19 @@ def render_apply_workflow(
                     st.session_state.cdsc_issues = fetched_issues
 
         live_issues: List[Dict[str, Any]] = st.session_state.get("cdsc_issues", [])
+        sorted_issues = sorted(live_issues, key=lambda x: not x.get("is_general_public", False))
+        selected_issue_data: Dict[str, Any] = st.session_state.get("selected_issue_data") or {}
 
-        if live_issues:
-            for idx, issue in enumerate(live_issues):
+        if sorted_issues:
+            for idx, issue in enumerate(sorted_issues):
                 cname = issue.get("company_name", "")
                 scrip = issue.get("scrip", "")
-                is_selected = (st.session_state.get("target_company_input", "").strip() == cname.strip())
+                raw_name = issue.get("raw_name", cname)
+                is_gp = issue.get("is_general_public", False)
+                is_selected = (
+                    st.session_state.get("target_company_input", "").strip() == cname.strip()
+                    and (not selected_issue_data.get("raw_name") or selected_issue_data.get("raw_name") == raw_name)
+                )
 
                 with st.container(border=True):
                     c_info, c_action = st.columns([4, 1.2], vertical_alignment="center")
@@ -99,7 +126,9 @@ def render_apply_workflow(
                         days_left = issue.get("days_left", 0)
                         sub_ratio = issue.get("sub_ratio", 0.0)
 
-                        st.markdown(f"**{cname}** `{scrip}` · `{b_type}` · `{b_grp}`")
+                        st.markdown(f"**{cname}** `{scrip}` · `{b_type}`")
+                        grp_color: Literal["green", "orange"] = "green" if is_gp else "orange"
+                        st.badge(b_grp, icon=":material/group:", color=grp_color)
                         st.caption(
                             f"Closes: **{issue.get('close_date', 'N/A')}** ({days_left}d left) · "
                             f"Subscribed: **{sub_ratio:.2f}x** · "
@@ -113,6 +142,13 @@ def render_apply_workflow(
                                 st.session_state.target_company_input = cname
                                 st.session_state.selected_issue_data = issue
                                 st.rerun()
+
+            if selected_issue_data and not selected_issue_data.get("is_general_public", True):
+                st.warning(
+                    f"**Reserved Issue Selected ({selected_issue_data.get('target_group', 'Reserved')})**: "
+                    "Only eligible Demat accounts for this quota can apply. General public Demats will be rejected by CDSC.",
+                    icon=":material/warning:",
+                )
 
         # Fallback manual text input
         with st.expander("Manual company name override", expanded=(not bool(live_issues))):
@@ -214,8 +250,8 @@ def render_apply_workflow(
             exec_engine = st.selectbox(
                 "Execution engine",
                 options=["Direct REST API (Instant)", "Playwright Browser (Browser Automation)"],
-                index=0,
-                help="Direct REST API completes in milliseconds. Playwright simulates a real browser.",
+                index=_get_saved_engine_index(),
+                help="Direct REST API completes rapidly with automatic WAF bypass. Playwright drives Chromium UI directly.",
             )
             mode = "api" if "REST" in exec_engine else "playwright"
         with col_dry:
@@ -288,7 +324,7 @@ def _execute_application_run(
     """Execute application run across accounts with live progress container and circuit breaker."""
     total = len(selected_accounts)
     cooldown_mgr = getattr(executor, "cooldown_mgr", CooldownManager())
-    pace_delay = max(getattr(executor, "delay", 3.0), 2.5)
+    pace_delay = max(getattr(executor, "delay", 1.5), 1.0)
 
     st.markdown("---")
     st.markdown("#### Execution progress")
@@ -313,100 +349,132 @@ def _execute_application_run(
             accounts=[{"name": a.get("name", ""), "username": a.get("username", "")} for a in selected_accounts],
         )
 
-    for idx, acc in enumerate(selected_accounts, start=1):
-        name = acc.get("name", f"Account #{idx}")
-        progress_pct = int(((idx - 1) / total) * 100)
-        progress_bar.progress(progress_pct, text=f"Processing {name} ({idx}/{total})...")
+    pooled_browser = None
+    playwright_inst = None
+    api_ctx = executor.api_client.browser_session() if mode == "api" else None
+    if api_ctx is not None:
+        api_ctx.__enter__()
+    elif mode == "playwright":
+        try:
+            from playwright.sync_api import sync_playwright
 
-        # Determine kitta: use account's specific kitta if defined, else use override/global kitta
-        acc_kitta_val = str(acc.get("kitta", "")).strip()
-        if acc_kitta_val.isdigit() and int(acc_kitta_val) > 0:
-            apply_kitta = int(acc_kitta_val)
-        else:
-            apply_kitta = override_kitta
+            playwright_inst = sync_playwright().start()
+            pooled_browser = executor.api_client._launch_headless_playwright_browser(playwright_inst)
+        except Exception:
+            pooled_browser = None
 
-        if mode == "api":
-            status, msg = executor._apply_via_api(acc, target_company, apply_kitta, dry_run=dry_run)
-        else:
-            status, msg = executor._apply_via_playwright(acc, target_company, apply_kitta, dry_run=dry_run)
+    try:
+        for idx, acc in enumerate(selected_accounts, start=1):
+            name = acc.get("name", f"Account #{idx}")
+            progress_pct = int(((idx - 1) / total) * 100)
+            progress_bar.progress(progress_pct, text=f"Processing {name} ({idx}/{total})...")
 
-        # Detect cooldown
-        is_cooldown = (
-            status == IP_COOLDOWN_STATUS
-            or "cooldown" in msg.lower()
-            or "firewall rejected" in msg.lower()
-            or "rejected" in msg.lower()
-        )
-        if is_cooldown:
-            status = IP_COOLDOWN_STATUS
+            # Determine kitta: use account's specific kitta if defined, else use override/global kitta
+            acc_kitta_val = str(acc.get("kitta", "")).strip()
+            if acc_kitta_val.isdigit() and int(acc_kitta_val) > 0:
+                apply_kitta = int(acc_kitta_val)
+            else:
+                apply_kitta = override_kitta
 
-        detail = {
-            "account": name,
-            "username": acc.get("username", ""),
-            "bank": acc.get("bank", ""),
-            "status": status,
-            "message": msg,
-            "timestamp": time.strftime("%H:%M:%S"),
-        }
-        details_log.append(detail)
-        if not dry_run:
-            history_mgr.update_checkpoint(detail)
+            try:
+                if mode == "api":
+                    status, msg = executor._apply_via_api(acc, target_company, apply_kitta, dry_run=dry_run)
+                else:
+                    status, msg = executor._apply_via_playwright(
+                        acc, target_company, apply_kitta, browser=pooled_browser, dry_run=dry_run
+                    )
+            except Exception as exc:
+                status, msg = ResultState.FAILED.value, f"Unexpected execution error: {exc}"
 
-        # Categorize
-        badge_color: Literal["red", "orange", "yellow", "blue", "green", "violet", "gray", "grey", "primary"]
-        if status == ResultState.SUCCESS.value:
-            applied_count += 1
-            badge_color = "green"
-        elif status in (ResultState.SKIPPED.value, ResultState.ALREADY_APPLIED.value, ResultState.NO_ISSUE.value, "DRY_RUN"):
-            skipped_count += 1
-            badge_color = "blue" if status == "DRY_RUN" else "orange"
-        elif status == IP_COOLDOWN_STATUS:
-            failed_count += 1
-            badge_color = "red"
-        else:
-            failed_count += 1
-            badge_color = "red"
+            # Detect cooldown strictly from CDSC firewall/WAF or rate-limit signals
+            is_cooldown = is_ip_cooldown_signal(status, msg)
+            if is_cooldown:
+                status = IP_COOLDOWN_STATUS
 
-        with details_container:
-            c1, c2, c3 = st.columns([2, 1, 4])
-            with c1:
-                st.markdown(f"**{name}**")
-            with c2:
-                st.badge(status, color=badge_color)
-            with c3:
-                st.caption(msg)
+            detail = {
+                "account": name,
+                "username": acc.get("username", ""),
+                "bank": acc.get("bank", ""),
+                "status": status,
+                "message": msg,
+                "timestamp": time.strftime("%H:%M:%S"),
+            }
+            details_log.append(detail)
+            if not dry_run:
+                history_mgr.update_checkpoint(detail)
 
-        # Circuit breaker on first IP cooldown response
-        if is_cooldown and not dry_run:
-            circuit_breaker_triggered = True
-            cooldown_mgr.record_cooldown(reason=msg, duration_minutes=15)
-            # Defer all remaining accounts without attempting
-            for rem_idx in range(idx + 1, total + 1):
-                rem_acc = selected_accounts[rem_idx - 1]
-                rem_name = rem_acc.get("name", f"Account #{rem_idx}")
-                rem_msg = "CDSC temporarily blocked this IP. Remaining accounts were not attempted."
-                rem_detail = {
-                    "account": rem_name,
-                    "username": rem_acc.get("username", ""),
-                    "bank": rem_acc.get("bank", ""),
-                    "status": DEFERRED_IP_COOLDOWN_STATUS,
-                    "message": rem_msg,
-                    "timestamp": time.strftime("%H:%M:%S"),
-                }
-                details_log.append(rem_detail)
+            # Categorize
+            badge_color: Literal["red", "orange", "yellow", "blue", "green", "violet", "gray", "grey", "primary"]
+            if status == ResultState.SUCCESS.value:
+                applied_count += 1
+                badge_color = "green"
+            elif status in (ResultState.SKIPPED.value, ResultState.ALREADY_APPLIED.value, ResultState.NO_ISSUE.value, "DRY_RUN"):
                 skipped_count += 1
+                badge_color = "blue" if status == "DRY_RUN" else "orange"
+            elif status == IP_COOLDOWN_STATUS:
+                failed_count += 1
+                badge_color = "red"
+            else:
+                failed_count += 1
+                badge_color = "red"
 
-                with details_container:
-                    d1, d2, d3 = st.columns([2, 1, 4])
-                    with d1:
-                        st.markdown(f"**{rem_name}**")
-                    with d2:
-                        st.badge(DEFERRED_IP_COOLDOWN_STATUS, color="orange")
-                    with d3:
-                        st.caption(rem_msg)
-            break
+            with details_container:
+                c1, c2, c3 = st.columns([2, 1, 4])
+                with c1:
+                    st.markdown(f"**{name}**")
+                with c2:
+                    st.badge(status, color=badge_color)
+                with c3:
+                    st.caption(msg)
 
-        time.sleep(pace_delay)
+            # Circuit breaker on first IP cooldown response
+            if is_cooldown and not dry_run:
+                circuit_breaker_triggered = True
+                cooldown_mgr.record_cooldown(reason=msg, duration_minutes=15)
+                # Defer all remaining accounts without attempting
+                for rem_idx in range(idx + 1, total + 1):
+                    rem_acc = selected_accounts[rem_idx - 1]
+                    rem_name = rem_acc.get("name", f"Account #{rem_idx}")
+                    rem_msg = "CDSC temporarily blocked this IP. Remaining accounts were not attempted."
+                    rem_detail = {
+                        "account": rem_name,
+                        "username": rem_acc.get("username", ""),
+                        "bank": rem_acc.get("bank", ""),
+                        "status": DEFERRED_IP_COOLDOWN_STATUS,
+                        "message": rem_msg,
+                        "timestamp": time.strftime("%H:%M:%S"),
+                    }
+                    details_log.append(rem_detail)
+                    skipped_count += 1
+
+                    with details_container:
+                        d1, d2, d3 = st.columns([2, 1, 4])
+                        with d1:
+                            st.markdown(f"**{rem_name}**")
+                        with d2:
+                            st.badge(DEFERRED_IP_COOLDOWN_STATUS, color="orange")
+                        with d3:
+                            st.caption(rem_msg)
+                break
+
+            if idx < total:
+                time.sleep(pace_delay)
+    finally:
+        if api_ctx is not None:
+            try:
+                api_ctx.__exit__(None, None, None)
+            except Exception:
+                pass
+        if pooled_browser is not None:
+            try:
+                pooled_browser.close()
+            except Exception:
+                pass
+        if playwright_inst is not None:
+            try:
+                playwright_inst.stop()
+            except Exception:
+                pass
 
     progress_bar.progress(100, text="Execution completed.")
 

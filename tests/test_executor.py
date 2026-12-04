@@ -254,3 +254,73 @@ def test_cooldown_manager_persistence(tmp_path):
     # Clear cooldown
     cm.clear_cooldown()
     assert cm.is_cooldown_active()[0] is False
+
+
+def test_executor_bank_name_key_and_linked_accounts():
+    """Verify executor matches live Meroshare 'name' key (Limited vs Ltd) and extracts _linked_accounts."""
+    executor = IPOExecutor(mode="api", delay=0)
+    account = {
+        "name": "Nir Pradhan",
+        "capital_id": "13016500",
+        "username": "00540294",
+        "password": "ValidPassword123",
+        "bank": "Garima bikas bank limited",
+        "kitta": "10",
+        "crn": "867066",
+        "txn_pin": "1234",
+    }
+
+    with patch.object(executor.api_client, "login", return_value=(True, "Login successful", "Bearer mock-tok")), \
+         patch.object(executor.api_client, "get_user_details", return_value={"demat": "1301650000540294", "boid": "00540294", "id": 1594320}), \
+         patch.object(executor.api_client, "get_applicable_issues", return_value=[
+             {"companyShareId": 807, "companyName": "Him Parbat Hydropower Limited", "scrip": "HPHL"}
+         ]), \
+         patch.object(executor.api_client, "check_application_status", return_value=None), \
+         patch.object(executor.api_client, "get_banks", return_value=[
+             {
+                 "code": "6601",
+                 "id": 13,
+                 "name": "GARIMA BIKAS BANK LTD.",
+                 "_linked_accounts": [
+                     {
+                         "accountBranchId": 1062,
+                         "accountNumber": "04801900867066000001",
+                         "accountTypeId": 1,
+                         "branchName": "Garima Bikas Bank Ltd.-Newroad Branch",
+                         "id": 1948928,
+                     }
+                 ],
+             }
+         ]), \
+         patch.object(executor.api_client, "apply_ipo", return_value=(True, "Share applied successfully.")) as mock_apply:
+
+        status, msg = executor._apply_via_api(account, "Him Parbat Hydropower Limited", 10, dry_run=False)
+        assert status == ResultState.SUCCESS.value
+        assert "Him Parbat Hydropower Limited" in msg
+        _, kwargs = mock_apply.call_args
+        assert kwargs["bank_info"]["bankId"] == 13
+        assert kwargs["bank_info"]["customerId"] == 1948928
+        assert kwargs["bank_info"]["accountBranchId"] == 1062
+        assert kwargs["bank_info"]["accountNumber"] == "04801900867066000001"
+
+
+def test_non_waf_application_error_does_not_trigger_cooldown(tmp_path):
+    """Ensure business-level decline messages never falsely trip the 15-minute IP cooldown circuit breaker."""
+    from bot.cooldown_manager import CooldownManager
+
+    cool_file = tmp_path / "no_cooldown.json"
+    cm = CooldownManager(file_path=cool_file)
+    executor = IPOExecutor(mode="api", delay=0, stop_on_ip_cooldown=True, cooldown_mgr=cm)
+    accounts = [
+        {"name": "Acc 1", "capital_id": "13016500", "username": "111", "password": "p1", "bank": "Garima", "crn": "1234", "txn_pin": "1234"},
+        {"name": "Acc 2", "capital_id": "13016500", "username": "222", "password": "p2", "bank": "Garima", "crn": "5678", "txn_pin": "1234"},
+    ]
+
+    with patch.object(executor, "_apply_via_api", side_effect=[
+        (ResultState.FAILED.value, "Application rejected (400): Invalid CRN"),
+        (ResultState.SUCCESS.value, "Successfully applied"),
+    ]):
+        summary = executor.run(accounts=accounts, company_name="Test Corp", dry_run=False)
+        assert len(summary["failed"]) == 1
+        assert len(summary["applied"]) == 1
+        assert cm.is_cooldown_active()[0] is False

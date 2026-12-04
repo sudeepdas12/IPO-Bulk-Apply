@@ -31,7 +31,10 @@ def normalize_bank_label(bank):
 
 
 def _norm_text(value):
-    return " ".join(value.strip().upper().rstrip(".").split())
+    text = " ".join(value.strip().upper().rstrip(".").split())
+    text = re.sub(r"\bLIMITED\b", "LTD", text)
+    text = re.sub(r"\bBIKASH\b", "BIKAS", text)
+    return text
 
 
 def _name_token_set(s: str):
@@ -79,10 +82,10 @@ def select_bank_option(page, bank):
         for option in options:
             label = _norm_text(option["label"])
             value = option["value"].strip()
-            if value and "SELECT" not in label:
+            if value and "SELECT" not in label and "CHOOSE" not in label:
                 fallback_options.append(option)
 
-        if len(fallback_options) >= 1:
+        if len(fallback_options) == 1:
             selected_value = fallback_options[0]["value"]
             neotermcolor.cprint(
                 f"Bank '{bank}' matched to '{fallback_options[0]['label']}'.",
@@ -100,14 +103,20 @@ def select_account_option(page, account_hint=''):
     account_select = page.locator("select[id*='account' i], select[name*='account' i], select[id*='branch' i], select[name*='branch' i]").first
     if account_select.count() > 0:
         try:
-            option_values = account_select.locator("option").evaluate_all(
-                "els => els.map(el => ({label: (el.textContent || '').trim(), value: (el.value || '').trim()}))"
-            )
+            # Wait briefly for Angular async GET /api/meroShare/bank/{id} to populate options
+            deadline = time.time() + 4.5
             valid_options = []
-            for option in option_values:
-                label = option["label"].lower()
-                if option["value"] and "choose" not in label and "select" not in label:
-                    valid_options.append(option)
+            while time.time() < deadline:
+                option_values = account_select.locator("option").evaluate_all(
+                    "els => els.map(el => ({label: (el.textContent || '').trim(), value: (el.value || '').trim()}))"
+                )
+                valid_options = [
+                    opt for opt in option_values
+                    if opt["value"] and "choose" not in opt["label"].lower() and "select" not in opt["label"].lower()
+                ]
+                if valid_options:
+                    break
+                time.sleep(0.15)
 
             if valid_options:
                 selected_value = valid_options[0]["value"]
@@ -417,33 +426,37 @@ def ipo_selector(page, total, ind=1, company_query=""):
 
     company_name = (company_el.inner_text() or "").split('\n')[0].strip()
 
-    # Find the apply button inside the parent container/row
+    # Find the apply button inside the enclosing row container (never stop at .company-name itself)
     apply_btn = None
     try:
         parent_box = company_el.evaluate_handle(
-            "el => el.closest('.row, .company-list, .card, [class*=\"company\"], div') || el.parentElement"
+            "el => el.closest('.company-list, .row')"
         )
         if parent_box:
-            cand = parent_box.query_selector("button, a")
-            if cand:
+            buttons = parent_box.query_selector_all("button.btn-issue, button, a.btn-issue")
+            for cand in buttons:
                 txt = (cand.inner_text() or "").strip().lower()
                 if re.search(r"\b(apply|re-?apply)\b", txt):
                     apply_btn = cand
+                    break
     except Exception:
         apply_btn = None
 
     if not apply_btn:
-        # Fallback to direct locator search
+        # Fallback to real issue buttons only (never match top navigation 'Apply for Issue' <a> link)
         try:
-            apply_candidates = page.locator("button:has-text('Apply'), a:has-text('Apply'), .btn-issue")
+            apply_candidates = page.locator("button.btn-issue")
             if apply_candidates.count() >= selected_index:
-                apply_btn = apply_candidates.nth(selected_index - 1)
+                cand_btn = apply_candidates.nth(selected_index - 1)
+                cand_txt = (cand_btn.inner_text() or "").strip().lower()
+                if re.search(r"\b(apply|re-?apply)\b", cand_txt):
+                    apply_btn = cand_btn
         except Exception:
             apply_btn = None
 
     if apply_btn is None:
         try:
-            card_text = (company_el.evaluate("el => (el.closest('.row') || el.closest('div')).innerText") or "").lower()
+            card_text = (company_el.evaluate("el => (el.closest('.company-list, .row') || el.parentElement).innerText") or "").lower()
             skip_words = ("view", "update", "edit", "applied", "modify", "verified")
             if any(word in card_text for word in skip_words) and not re.search(r"\bre-?apply\b", card_text):
                 raise SkippableIpoStateError(f"IPO Already Applied for company '{company_name}'")
@@ -511,8 +524,13 @@ def apply_share(page, bank, kitta, crn, txn_no, branch_hint=''):
     select_account_option(page, branch_hint)
     time.sleep(0.1)
 
-    # 3. Enter Kitta
-    page.locator("#appliedKitta").fill(str(kitta), timeout=PAGE_TIMEOUT)
+    # 3. Enter Kitta & trigger blur so Angular calculates amount
+    kitta_input = page.locator("#appliedKitta")
+    kitta_input.fill(str(kitta), timeout=PAGE_TIMEOUT)
+    try:
+        kitta_input.press("Tab")
+    except Exception:
+        pass
 
     # 4. Check Amount field
     amount_input = page.locator("#amount")
@@ -539,20 +557,24 @@ def apply_share(page, bank, kitta, crn, txn_no, branch_hint=''):
         except Exception:
             pass
 
-    # 7. Wait for Proceed button to become active
+    # 7. Wait for Proceed button to become active (avoid invalid CSS :has-text inside querySelector)
     proceed_button = None
     try:
-        page.wait_for_function(
-            "() => { const b = document.querySelector('button.btn-primary, button:has-text(\"Proceed\"), form button[type=\"submit\"]'); return b && !b.disabled; }",
-            timeout=2500
-        )
-    except Exception:
-        pass
-
-    try:
-        proceed_button = page.locator("button:has-text('Proceed'), button[type='submit']").first
+        proceed_loc = page.locator("button:has-text('Proceed'), form button[type='submit']").first
+        deadline = time.time() + 3.0
+        while time.time() < deadline:
+            if proceed_loc.count() > 0 and proceed_loc.is_visible() and proceed_loc.is_enabled():
+                proceed_button = proceed_loc
+                break
+            time.sleep(0.1)
     except Exception:
         proceed_button = None
+
+    if proceed_button is None:
+        try:
+            proceed_button = page.locator("button:has-text('Proceed'), button[type='submit']").first
+        except Exception:
+            proceed_button = None
 
     if not proceed_button or proceed_button.count() == 0:
         candidates = page.query_selector_all("button, a")
@@ -579,14 +601,27 @@ def apply_share(page, bank, kitta, crn, txn_no, branch_hint=''):
 
     # 8. Enter Transaction PIN
     try:
-        page.wait_for_selector("#transactionPIN", timeout=5000)
+        page.wait_for_selector("#transactionPIN", state="visible", timeout=5000)
     except Exception:
         raise RuntimeError("Transaction PIN field did not appear after Proceed")
 
-    page.locator("#transactionPIN").fill(txn_no, timeout=PAGE_TIMEOUT)
+    pin_input = page.locator("#transactionPIN")
+    pin_input.fill(txn_no, timeout=PAGE_TIMEOUT)
+    try:
+        pin_input.press("Tab")
+    except Exception:
+        pass
 
-    # 9. Click Final Apply Button
-    apply_modal_btn = page.locator("button:has-text('Apply'), .modal-footer button.btn-primary").first
+    # 9. Wait for and click Final Apply Button
+    apply_modal_btn = page.locator("form button[type='submit']:has-text('Apply'), button[type='submit']:has-text('Apply'), .modal-footer button.btn-primary").first
+    deadline = time.time() + 3.0
+    while time.time() < deadline:
+        try:
+            if apply_modal_btn.is_visible() and apply_modal_btn.is_enabled():
+                break
+        except Exception:
+            pass
+        time.sleep(0.1)
     apply_modal_btn.click(timeout=PAGE_TIMEOUT)
 
     # 10. Wait for server response / toast feedback

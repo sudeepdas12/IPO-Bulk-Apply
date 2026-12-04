@@ -162,3 +162,65 @@ def test_api_client_apply_ipo_success():
         )
         assert ok is True
         assert "successfully" in msg.lower()
+
+
+def test_api_client_apply_ipo_official_schema_and_url():
+    """Verify apply_ipo calls /meroShare/applicantForm/share/apply with CreateApplicantModel keys."""
+    client = MeroshareAPIClient()
+    mock_response = MagicMock()
+    mock_response.status_code = 201
+    mock_response.text = '{"message": "Share has been applied successfully."}'
+    mock_response.json.return_value = {"message": "Share has been applied successfully."}
+
+    user_details = {"demat": "1301650000540294", "boid": "00540294", "id": 1594320}
+    bank_info = {
+        "bankId": 13,
+        "id": 13,
+        "accountNumber": "04801900867066000001",
+        "accountBranchId": 1062,
+        "accountTypeId": 1,
+        "customerId": 1948928,
+    }
+
+    with patch.object(client, "_request_with_retry", return_value=mock_response) as mock_req:
+        ok, msg = client.apply_ipo(
+            token="tok",
+            user_details=user_details,
+            bank_info=bank_info,
+            company_share_id=807,
+            kitta=10,
+            crn="867066",
+            txn_pin="1234",
+        )
+        assert ok is True
+        assert "applied successfully" in msg.lower()
+        _, kwargs = mock_req.call_args
+        assert mock_req.call_args[0][1].endswith("/meroShare/applicantForm/share/apply")
+        payload = kwargs["json_payload"]
+        assert payload["bankId"] == 13
+        assert payload["customerId"] == 1948928
+        assert payload["accountBranchId"] == 1062
+        assert payload["accountTypeId"] == 1
+        assert payload["accountNumber"] == "04801900867066000001"
+        assert payload["transactionPIN"] == "1234"
+        assert payload["crnNumber"] == "867066"
+        assert payload["companyShareId"] == 807
+
+
+def test_api_client_get_applicable_issues_waf_browser_fallback():
+    """Verify F5 WAF HTML rejection triggers seamless browser fetch fallback."""
+    client = MeroshareAPIClient()
+    waf_resp = MagicMock()
+    waf_resp.status_code = 200
+    waf_resp.headers = {"content-type": "text/html"}
+    waf_resp.text = "<html><head><title>Request Rejected</title></head><body>The requested URL was rejected.</body></html>"
+
+    fallback_json = '{"object": [{"companyShareId": 807, "companyName": "Him Parbat Hydropower Limited", "scrip": "HPHL"}]}'
+
+    with patch.object(client, "_request_with_retry", return_value=waf_resp), \
+         patch.object(client, "_browser_fetch", return_value=(200, fallback_json)) as mock_bf:
+        issues = client.get_applicable_issues("tok")
+        mock_bf.assert_called_once()
+        assert len(issues) == 1
+        assert issues[0]["companyShareId"] == 807
+        assert issues[0]["scrip"] == "HPHL"

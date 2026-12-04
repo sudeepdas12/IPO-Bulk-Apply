@@ -356,9 +356,7 @@ def _execute_application_run(
         api_ctx.__enter__()
     elif mode == "playwright":
         try:
-            from playwright.sync_api import sync_playwright
-
-            playwright_inst = sync_playwright().start()
+            playwright_inst = executor.api_client._start_sync_playwright()
             pooled_browser = executor.api_client._launch_headless_playwright_browser(playwright_inst)
         except Exception:
             pooled_browser = None
@@ -384,7 +382,8 @@ def _execute_application_run(
                         acc, target_company, apply_kitta, browser=pooled_browser, dry_run=dry_run
                     )
             except Exception as exc:
-                status, msg = ResultState.FAILED.value, f"Unexpected execution error: {exc}"
+                err_info = str(exc).strip() or type(exc).__name__
+                status, msg = ResultState.FAILED.value, f"Unexpected execution error: {err_info}"
 
             # Detect cooldown strictly from CDSC firewall/WAF or rate-limit signals
             is_cooldown = is_ip_cooldown_signal(status, msg)

@@ -110,11 +110,11 @@ class IPOExecutor:
         playwright_inst = None
         if "playwright" in self.mode:
             try:
-                from playwright.sync_api import sync_playwright
-                playwright_inst = sync_playwright().start()
+                playwright_inst = self.api_client._start_sync_playwright()
                 browser = self.api_client._launch_headless_playwright_browser(playwright_inst)
             except Exception as exc:
-                logger.error("Failed to start pooled Playwright browser: %s", exc)
+                err_info = str(exc).strip() or type(exc).__name__
+                logger.error("Failed to start pooled Playwright browser: %s", err_info)
                 browser = None
 
         api_ctx = self.api_client.browser_session() if self.mode == "api" else None
@@ -410,8 +410,7 @@ class IPOExecutor:
 
         try:
             if browser is None:
-                from playwright.sync_api import sync_playwright
-                playwright_local = sync_playwright().start()
+                playwright_local = self.api_client._start_sync_playwright()
                 browser = self.api_client._launch_headless_playwright_browser(playwright_local)
                 should_close_browser = True
 
@@ -442,14 +441,15 @@ class IPOExecutor:
                 return ResultState.SUCCESS.value, f"Successfully applied for {company_query or 'Issue'} ({kitta} Kitta)"
 
             except SkippableIpoStateError as e:
-                return ResultState.ALREADY_APPLIED.value, str(e)
+                return ResultState.ALREADY_APPLIED.value, str(e) or type(e).__name__
             except Exception as e:
-                return ResultState.FAILED.value, str(e)
+                return ResultState.FAILED.value, str(e).strip() or type(e).__name__
             finally:
                 context.close()
 
         except Exception as outer_e:
-            return ResultState.FAILED.value, f"Browser error: {outer_e}"
+            err_detail = str(outer_e).strip() or type(outer_e).__name__
+            return ResultState.FAILED.value, f"Browser error: {err_detail}"
 
         finally:
             if should_close_browser and browser:

@@ -130,6 +130,9 @@ class CDSCBrowserChecker:
         ocr = self._get_ocr()
 
         try:
+            from bot.api_client import MeroshareAPIClient
+
+            MeroshareAPIClient.ensure_windows_proactor_policy()
             with sync_playwright() as p:
                 browser = p.chromium.connect_over_cdp(f"http://127.0.0.1:{port}")
                 context = browser.contexts[0]

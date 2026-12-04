@@ -13,6 +13,11 @@ def test_dashboard_app_initial_render():
     at = AppTest.from_file(str(dashboard_file), default_timeout=20)
     at.run()
     assert len(at.exception) == 0, f"AppTest encountered exceptions: {[e.value for e in at.exception]}"
+    import asyncio
+    import sys
+
+    if sys.platform == "win32":
+        assert isinstance(asyncio.get_event_loop_policy(), asyncio.WindowsProactorEventLoopPolicy)
 
 
 def test_allotment_results_view_render():

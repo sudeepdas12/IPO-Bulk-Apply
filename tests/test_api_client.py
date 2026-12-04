@@ -224,3 +224,18 @@ def test_api_client_get_applicable_issues_waf_browser_fallback():
         assert len(issues) == 1
         assert issues[0]["companyShareId"] == 807
         assert issues[0]["scrip"] == "HPHL"
+
+
+def test_api_client_get_applicable_issues_waf_fallback_error_surfaces():
+    """Ensure browser fetch failures raise MeroshareNetworkError instead of returning empty issues."""
+    client = MeroshareAPIClient()
+    waf_resp = MagicMock()
+    waf_resp.status_code = 200
+    waf_resp.headers = {"content-type": "text/html"}
+    waf_resp.text = "<html><head><title>Request Rejected</title></head></html>"
+
+    with patch.object(client, "_request_with_retry", return_value=waf_resp), \
+         patch.object(client, "_browser_fetch", side_effect=NotImplementedError()):
+        with pytest.raises(MeroshareNetworkError) as exc_info:
+            client.get_applicable_issues("tok")
+        assert "NotImplementedError" in str(exc_info.value)

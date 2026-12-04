@@ -6,10 +6,39 @@ import asyncio
 import sys
 from pathlib import Path
 
-# Fix Windows Proactor pipe connection lost noise
+# Keep Windows ProactorEventLoopPolicy (required by Playwright subprocess_exec) while
+# safely ignoring benign socket shutdown resets in _ProactorBasePipeTransport.
 if sys.platform == "win32":
     try:
-        asyncio.set_event_loop_policy(asyncio.WindowsSelectorEventLoopPolicy())
+        if not isinstance(asyncio.get_event_loop_policy(), asyncio.WindowsProactorEventLoopPolicy):
+            asyncio.set_event_loop_policy(asyncio.WindowsProactorEventLoopPolicy())
+        import asyncio.proactor_events as _proactor_events
+
+        _transport_cls = getattr(_proactor_events, "_ProactorBasePipeTransport", None)
+        _orig_call_connection_lost = getattr(_transport_cls, "_call_connection_lost", None) if _transport_cls else None
+        if _transport_cls is not None and _orig_call_connection_lost is not None and not getattr(_orig_call_connection_lost, "_patched_safe", False):
+            def _safe_call_connection_lost(self, exc):  # type: ignore[no-untyped-def]
+                try:
+                    _orig_call_connection_lost(self, exc)
+                except (ConnectionResetError, BrokenPipeError, OSError):
+                    sock = getattr(self, "_sock", None)
+                    if sock is not None:
+                        try:
+                            sock.close()
+                        except Exception:
+                            pass
+                        self._sock = None
+                    server = getattr(self, "_server", None)
+                    if server is not None:
+                        try:
+                            server._detach()
+                        except Exception:
+                            pass
+                        self._server = None
+                    self._called_connection_lost = True
+
+            setattr(_safe_call_connection_lost, "_patched_safe", True)
+            setattr(_transport_cls, "_call_connection_lost", _safe_call_connection_lost)
     except Exception:
         pass
 

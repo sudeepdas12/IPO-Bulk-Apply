@@ -155,6 +155,7 @@ def _execute_portfolio_sync(accounts: List[Dict[str, Any]], api_client: Meroshar
                 stderr=subprocess.DEVNULL,
             )
             time.sleep(1.0)
+            api_client.ensure_windows_proactor_policy()
             playwright_ctx = sync_playwright().start()
             browser_conn = playwright_ctx.chromium.connect_over_cdp(f"http://127.0.0.1:{port}")
             browser_page = browser_conn.contexts[0].new_page()

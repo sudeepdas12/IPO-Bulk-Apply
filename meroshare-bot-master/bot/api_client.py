@@ -2,12 +2,14 @@
 
 from __future__ import annotations
 
+import asyncio
 import contextlib
 import json
 import logging
 import random
 import re
 import shutil
+import sys
 import tempfile
 import threading
 import time
@@ -65,6 +67,24 @@ class MeroshareAPIClient:
         return False
 
     @staticmethod
+    def ensure_windows_proactor_policy() -> None:
+        """Ensure WindowsProactorEventLoopPolicy so asyncio subprocesses (Playwright) never raise NotImplementedError."""
+        if sys.platform == "win32":
+            try:
+                if not isinstance(asyncio.get_event_loop_policy(), asyncio.WindowsProactorEventLoopPolicy):
+                    asyncio.set_event_loop_policy(asyncio.WindowsProactorEventLoopPolicy())
+            except Exception:
+                pass
+
+    @classmethod
+    def _start_sync_playwright(cls) -> Any:
+        """Start Playwright sync manager with Windows Proactor policy guaranteed."""
+        cls.ensure_windows_proactor_policy()
+        from playwright.sync_api import sync_playwright
+
+        return sync_playwright().start()
+
+    @staticmethod
     def _launch_headless_playwright_browser(playwright_inst: Any) -> Any:
         """Launch Chromium via Playwright, falling back to discovered Chrome/Edge/bundled executable."""
         launch_args = ["--no-sandbox", "--disable-dev-shm-usage", "--disable-gpu"]
@@ -117,9 +137,7 @@ class MeroshareAPIClient:
                         return page, False
                 except Exception:
                     pass
-            from playwright.sync_api import sync_playwright
-
-            pw = sync_playwright().start()
+            pw = self._start_sync_playwright()
             browser = self._launch_headless_playwright_browser(pw)
             page = browser.new_page()
             page.goto("https://meroshare.cdsc.com.np/#/login", wait_until="domcontentloaded", timeout=30000)
@@ -128,9 +146,7 @@ class MeroshareAPIClient:
             state["page"] = page
             return page, False
 
-        from playwright.sync_api import sync_playwright
-
-        pw = sync_playwright().start()
+        pw = self._start_sync_playwright()
         browser = self._launch_headless_playwright_browser(pw)
         page = browser.new_page()
         page.goto("https://meroshare.cdsc.com.np/#/login", wait_until="domcontentloaded", timeout=30000)
@@ -162,7 +178,16 @@ class MeroshareAPIClient:
         try:
             body_str = json.dumps(json_payload) if json_payload is not None else None
             res = page.evaluate(fetch_script, [method.upper(), url, token, body_str])
-            return int(res.get("status", 0)), str(res.get("text", ""))
+            status_code, resp_text = int(res.get("status", 0)), str(res.get("text", ""))
+            # Cold-start F5 JS telemetry may need page networkidle on very first fetch
+            if self.is_waf_rejected(status_code, resp_text):
+                try:
+                    page.wait_for_load_state("networkidle", timeout=4000)
+                    res = page.evaluate(fetch_script, [method.upper(), url, token, body_str])
+                    status_code, resp_text = int(res.get("status", 0)), str(res.get("text", ""))
+                except Exception:
+                    pass
+            return status_code, resp_text
         finally:
             if ephemeral:
                 pw, browser, pg = getattr(self._local, "ephemeral", (None, None, None))
@@ -403,7 +428,13 @@ class MeroshareAPIClient:
 
             if waf_blocked:
                 logger.info("applicableIssue blocked by F5 WAF on direct REST; retrying via browser fetch...")
-                b_status, b_text = self._browser_fetch("POST", url, token=token, json_payload=payload)
+                try:
+                    b_status, b_text = self._browser_fetch("POST", url, token=token, json_payload=payload)
+                except Exception as browser_exc:
+                    err_info = f"{type(browser_exc).__name__}: {browser_exc}".strip(": ")
+                    raise MeroshareNetworkError(
+                        f"WAF browser fetch failed for open issues ({err_info})"
+                    ) from browser_exc
                 if b_status == 200 and not self.is_waf_rejected(b_status, b_text):
                     data = json.loads(b_text)
                     if isinstance(data, dict):
@@ -418,7 +449,8 @@ class MeroshareAPIClient:
         except MeroshareNetworkError:
             raise
         except Exception as exc:
-            logger.warning("Could not retrieve applicable issues via API: %s", exc)
+            err_info = f"{type(exc).__name__}: {exc}".strip(": ")
+            logger.warning("Could not retrieve applicable issues via API: %s", err_info)
         return []
 
     def get_banks(self, token: str, include_details: bool = True) -> List[Dict[str, Any]]:
@@ -576,6 +608,7 @@ class MeroshareAPIClient:
                 stderr=subprocess.DEVNULL,
             )
             time.sleep(1.0)
+            self.ensure_windows_proactor_policy()
             with sync_playwright() as p:
                 browser = p.chromium.connect_over_cdp(f"http://127.0.0.1:{port}")
                 bpage = browser.contexts[0].new_page()

@@ -93,49 +93,138 @@ def render_allotment_results(
                 st.rerun()
 
     if is_manual_portal:
-        with st.container(border=True):
-            st.markdown("### Official CDSC Result Portal (`iporesult.cdsc.com.np`)")
-            st.caption(
-                "CDSC protects iporesult.cdsc.com.np with F5 Bot Defense and per-BOID CAPTCHA, which blocks automated browsers. "
-                "Open the official portal in your normal browser below and copy BOIDs directly from your account list."
+        if "manual_cdsc_idx" not in st.session_state:
+            st.session_state.manual_cdsc_idx = 0
+        if "manual_cdsc_outcomes" not in st.session_state:
+            st.session_state.manual_cdsc_outcomes = {}
+
+        # Build normalized BOID list
+        boid_entries: List[Dict[str, str]] = []
+        for idx, acc in enumerate(accounts):
+            uname = str(acc.get("username") or acc.get("Username") or "").strip()
+            cap_id = str(acc.get("capital_id") or acc.get("capitalid") or acc.get("CapitalID") or "").strip()
+            boid = str(acc.get("boid", "")).strip() or (
+                f"{cap_id}{uname.zfill(8) if uname.isdigit() else uname}" if cap_id and uname else ""
             )
-            c_link, _ = st.columns([2, 3])
-            with c_link:
+            boid_entries.append({
+                "Applicant": str(acc.get("name", f"Account #{idx + 1}")),
+                "BOID": boid,
+                "Bank": str(acc.get("bank", "N/A")),
+                "Kitta": str(acc.get("kitta", "10")),
+            })
+
+        total_boids = len(boid_entries)
+        curr_idx = min(max(int(st.session_state.manual_cdsc_idx), 0), max(total_boids - 1, 0))
+        st.session_state.manual_cdsc_idx = curr_idx
+        outcomes: Dict[str, Dict[str, Any]] = st.session_state.manual_cdsc_outcomes
+
+        with st.container(border=True):
+            c_hdr, c_open = st.columns([3, 1.5], vertical_alignment="center")
+            with c_hdr:
+                st.markdown("### Official CDSC Result Portal (`iporesult.cdsc.com.np`)")
+                st.caption(
+                    "CDSC requires human CAPTCHA verification in a standard browser on iporesult.cdsc.com.np. "
+                    "Open the portal side-by-side, click Copy on each BOID below, and record outcomes in one click."
+                )
+            with c_open:
                 st.link_button(
-                    "Open iporesult.cdsc.com.np in browser",
+                    "Open iporesult.cdsc.com.np",
                     url="https://iporesult.cdsc.com.np/",
                     type="primary",
                     icon=":material/open_in_new:",
                     width="stretch",
                 )
 
+            # Live tally KPIs
+            checked_cnt = len(outcomes)
+            allot_cnt = sum(1 for v in outcomes.values() if v.get("Status") == "Allotted")
+            not_allot_cnt = sum(1 for v in outcomes.values() if v.get("Status") == "Not Allotted")
+            total_allot_kitta = sum(int(v.get("Kitta", 0)) for v in outcomes.values() if v.get("Status") == "Allotted")
+
+            k1, k2, k3, k4 = st.columns(4)
+            with k1:
+                st.metric("Checked", f"{checked_cnt} / {total_boids}", border=True)
+            with k2:
+                st.metric("Allotted", allot_cnt, border=True)
+            with k3:
+                st.metric("Not allotted", not_allot_cnt, border=True)
+            with k4:
+                st.metric("Total kitta", f"{total_allot_kitta:,}", border=True)
+
             st.write("")
-            boid_rows: List[Dict[str, str]] = []
-            for idx, acc in enumerate(accounts):
-                uname = str(acc.get("username") or acc.get("Username") or "").strip()
-                cap_id = str(acc.get("capital_id") or acc.get("capitalid") or acc.get("CapitalID") or "").strip()
-                boid = str(acc.get("boid", "")).strip() or (
-                    f"{cap_id}{uname.zfill(8) if uname.isdigit() else uname}" if cap_id and uname else ""
-                )
-                boid_rows.append({
-                    "Applicant": str(acc.get("name", f"Account #{idx + 1}")),
-                    "16-Digit BOID": boid,
-                    "Bank": str(acc.get("bank", "N/A")),
+            curr = boid_entries[curr_idx]
+            curr_boid = curr["BOID"]
+            curr_kitta = int(curr["Kitta"]) if curr["Kitta"].isdigit() else 10
+            curr_saved = outcomes.get(curr_boid, {}).get("Status", "Not checked yet")
+
+            with st.container(border=True):
+                q_top1, q_top2 = st.columns([3, 1], vertical_alignment="center")
+                with q_top1:
+                    st.markdown(f"#### Account {curr_idx + 1} of {total_boids}: {curr['Applicant']}")
+                    st.caption(f"Bank: {curr['Bank']} · Current status: **{curr_saved}**")
+                with q_top2:
+                    allot_kitta_input = st.number_input(
+                        "Allotted kitta",
+                        min_value=10,
+                        max_value=1000,
+                        value=curr_kitta,
+                        step=10,
+                        key=f"manual_kitta_{curr_idx}",
+                    )
+
+                st.caption("Click the copy icon on the right to copy this 16-digit BOID:")
+                st.code(curr_boid or "Missing BOID", language=None)
+
+                b1, b2, b3, b4 = st.columns(4)
+                with b1:
+                    if st.button("Allotted", type="primary", icon=":material/check_circle:", width="stretch", key="mq_allotted"):
+                        outcomes[curr_boid] = {"Status": "Allotted", "Kitta": int(allot_kitta_input)}
+                        st.session_state.manual_cdsc_idx = min(curr_idx + 1, total_boids - 1)
+                        st.rerun()
+                with b2:
+                    if st.button("Not allotted", icon=":material/cancel:", width="stretch", key="mq_not_allotted"):
+                        outcomes[curr_boid] = {"Status": "Not Allotted", "Kitta": 0}
+                        st.session_state.manual_cdsc_idx = min(curr_idx + 1, total_boids - 1)
+                        st.rerun()
+                with b3:
+                    if st.button("Previous", icon=":material/arrow_back:", disabled=curr_idx == 0, width="stretch", key="mq_prev"):
+                        st.session_state.manual_cdsc_idx = max(curr_idx - 1, 0)
+                        st.rerun()
+                with b4:
+                    if st.button("Next", icon=":material/arrow_forward:", disabled=curr_idx >= total_boids - 1, width="stretch", key="mq_next"):
+                        st.session_state.manual_cdsc_idx = min(curr_idx + 1, total_boids - 1)
+                        st.rerun()
+
+            st.write("")
+            tracker_rows: List[Dict[str, Any]] = []
+            for row in boid_entries:
+                rec = outcomes.get(row["BOID"], {})
+                tracker_rows.append({
+                    "Applicant": row["Applicant"],
+                    "16-Digit BOID": row["BOID"],
+                    "Bank": row["Bank"],
+                    "Status": rec.get("Status", "Pending check"),
+                    "Allotted Kitta": rec.get("Kitta", 0),
                 })
 
-            st.dataframe(pd.DataFrame(boid_rows), width="stretch", hide_index=True)
+            st.dataframe(pd.DataFrame(tracker_rows), width="stretch", hide_index=True)
 
-            csv_boids = pd.DataFrame(boid_rows).to_csv(index=False).encode("utf-8")
-            c_dl, _ = st.columns([2, 3])
+            csv_boids = pd.DataFrame(tracker_rows).to_csv(index=False).encode("utf-8")
+            c_dl, c_rst, _ = st.columns([1.8, 1.4, 2])
             with c_dl:
                 st.download_button(
-                    "Download BOID list (CSV)",
+                    "Export results / BOIDs (CSV)",
                     data=csv_boids,
-                    file_name="demat_boids_for_cdsc_result.csv",
+                    file_name="cdsc_allotment_results.csv",
                     mime="text/csv",
                     icon=":material/download:",
                     width="stretch",
                 )
+            with c_rst:
+                if st.button("Reset session tally", icon=":material/restart_alt:", disabled=checked_cnt == 0, width="stretch"):
+                    st.session_state.manual_cdsc_outcomes = {}
+                    st.session_state.manual_cdsc_idx = 0
+                    st.rerun()
         return
 
     # 1. Company Selection (use real Meroshare companyShareIds when in Meroshare Direct mode)
@@ -381,7 +470,7 @@ def render_allotment_results(
                     break
 
                 if idx < total_accs:
-                    time.sleep(0.8)
+                    time.sleep(1.8)
         finally:
             if session_ctx is not None:
                 try:

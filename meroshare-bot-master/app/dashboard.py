@@ -3,6 +3,7 @@
 from __future__ import annotations
 
 import asyncio
+import base64
 import sys
 from pathlib import Path
 
@@ -65,9 +66,12 @@ from bot.ipo_result_checker import IPOResultChecker
 # -------------------------------------------------------------
 # Global Page Configuration & Modern SaaS Styling
 # -------------------------------------------------------------
+_brand_icon_path = root_dir / "assets" / "meroshare_autopilot.png"
+_page_icon: str = str(_brand_icon_path) if _brand_icon_path.exists() else "📈"
+
 st.set_page_config(
     page_title="Meroshare AutoPilot",
-    page_icon="📈",
+    page_icon=_page_icon,
     layout="wide",
     initial_sidebar_state="expanded",
 )
@@ -360,13 +364,27 @@ pg = st.navigation(
 # -------------------------------------------------------------
 # Sidebar Header & Branding
 # -------------------------------------------------------------
+_brand_logo_html = (
+    '<div style="background: linear-gradient(135deg, #2563EB, #38BDF8); width:38px; height:38px; '
+    'border-radius:10px; display:flex; align-items:center; justify-content:center; '
+    'box-shadow: 0 0 12px rgba(56, 189, 248, 0.35);"><span style="font-size:18px;">📈</span></div>'
+)
+if _brand_icon_path.exists():
+    try:
+        _b64_logo = base64.b64encode(_brand_icon_path.read_bytes()).decode("ascii")
+        _brand_logo_html = (
+            f'<img src="data:image/png;base64,{_b64_logo}" alt="Meroshare AutoPilot" '
+            'style="width:38px; height:38px; border-radius:10px; '
+            'box-shadow: 0 2px 12px rgba(56, 189, 248, 0.35); display:block;" />'
+        )
+    except Exception:
+        pass
+
 with st.sidebar:
-    st.html("""
+    st.html(f"""
     <div style="padding: 4px 0 8px 0;">
         <div style="display:flex; align-items:center; gap:10px;">
-            <div style="background: linear-gradient(135deg, #2563EB, #38BDF8); width:34px; height:34px; border-radius:8px; display:flex; align-items:center; justify-content:center; box-shadow: 0 0 12px rgba(56, 189, 248, 0.35);">
-                <span style="font-size:18px;">📈</span>
-            </div>
+            {_brand_logo_html}
             <div>
                 <div style="font-weight:700; font-size:15px; color:#F8FAFC; line-height:1.2;">Meroshare AutoPilot</div>
                 <div style="display:flex; align-items:center; gap:5px; margin-top:3px;">

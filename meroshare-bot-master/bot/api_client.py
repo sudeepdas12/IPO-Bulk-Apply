@@ -6,6 +6,7 @@ import asyncio
 import contextlib
 import json
 import logging
+import queue
 import random
 import re
 import shutil
@@ -101,11 +102,12 @@ class MeroshareAPIClient:
     @contextlib.contextmanager
     def browser_session(self) -> Iterator[None]:
         """
-        Scope a lazy, thread-local Playwright browser page on https://meroshare.cdsc.com.np/
-        for the current batch so F5 WAF-protected endpoints share one browser session cleanly.
+        Scope a lazy, dedicated-thread Playwright browser page on https://meroshare.cdsc.com.np/
+        for the current batch so F5 WAF-protected endpoints share one browser session cleanly
+        and never conflict with Streamlit/Uvicorn asyncio event loops.
         """
         prev_state = getattr(self._local, "session_state", None)
-        state: Dict[str, Any] = {"active": True, "pw": None, "browser": None, "page": None}
+        state: Dict[str, Any] = {"active": True, "worker": None}
         self._local.session_state = state
         try:
             yield
@@ -117,42 +119,93 @@ class MeroshareAPIClient:
     def _close_thread_browser_state(state: Optional[Dict[str, Any]]) -> None:
         if not state:
             return
-        for key, method in (("page", "close"), ("browser", "close"), ("pw", "stop")):
-            obj = state.get(key)
-            if obj is not None:
-                try:
-                    getattr(obj, method)()
-                except Exception:
-                    pass
-                state[key] = None
+        worker = state.get("worker")
+        if worker is not None:
+            try:
+                worker.close()
+            except Exception:
+                pass
+            state["worker"] = None
 
-    def _ensure_thread_browser_page(self) -> Tuple[Any, bool]:
-        """Return (page, should_close_after_call) using the current thread's batch page if active."""
-        state = getattr(self._local, "session_state", None)
-        if state and state.get("active"):
-            page = state.get("page")
-            if page is not None:
-                try:
-                    if not page.is_closed():
-                        return page, False
-                except Exception:
-                    pass
-            pw = self._start_sync_playwright()
-            browser = self._launch_headless_playwright_browser(pw)
-            page = browser.new_page()
-            page.goto("https://meroshare.cdsc.com.np/#/login", wait_until="domcontentloaded", timeout=30000)
-            state["pw"] = pw
-            state["browser"] = browser
-            state["page"] = page
-            return page, False
+    def _start_browser_worker(self) -> Any:
+        """Spawn a clean OS thread (no active asyncio loop) owning a single Playwright Chromium page."""
+        client_ref = self
 
-        pw = self._start_sync_playwright()
-        browser = self._launch_headless_playwright_browser(pw)
-        page = browser.new_page()
-        page.goto("https://meroshare.cdsc.com.np/#/login", wait_until="domcontentloaded", timeout=30000)
-        # Attach cleanup references via temp tuple stored on thread local for clean teardown
-        self._local.ephemeral = (pw, browser, page)
-        return page, True
+        class _PlaywrightBrowserWorker:
+            def __init__(self) -> None:
+                self._req_q: "queue.Queue[Optional[Tuple[str, str, Optional[str], Optional[Dict[str, Any]], queue.Queue[Tuple[bool, Any]]]]]" = queue.Queue()
+                self._thread = threading.Thread(target=self._run, name="meroshare-pw-worker", daemon=True)
+                self._thread.start()
+
+            def _run(self) -> None:
+                pw = None
+                browser = None
+                page = None
+                fetch_script = """async ([method, url, token, bodyStr]) => {
+                    const headers = { 'Accept': 'application/json, text/plain, */*' };
+                    if (token) headers['Authorization'] = token;
+                    const opts = { method: method, headers: headers };
+                    if (bodyStr !== null) {
+                        headers['Content-Type'] = 'application/json';
+                        opts.body = bodyStr;
+                    }
+                    const res = await fetch(url, opts);
+                    const text = await res.text();
+                    return { status: res.status, text: text };
+                }"""
+                try:
+                    while True:
+                        item = self._req_q.get()
+                        if item is None:
+                            break
+                        method, url, token, json_payload, resp_q = item
+                        try:
+                            if page is None or page.is_closed():
+                                pw = client_ref._start_sync_playwright()
+                                browser = client_ref._launch_headless_playwright_browser(pw)
+                                page = browser.new_page()
+                                page.goto("https://meroshare.cdsc.com.np/#/login", wait_until="domcontentloaded", timeout=30000)
+
+                            body_str = json.dumps(json_payload) if json_payload is not None else None
+                            res = page.evaluate(fetch_script, [method.upper(), url, token, body_str])
+                            status_code, resp_text = int(res.get("status", 0)), str(res.get("text", ""))
+                            if client_ref.is_waf_rejected(status_code, resp_text):
+                                try:
+                                    page.wait_for_load_state("networkidle", timeout=4000)
+                                    res = page.evaluate(fetch_script, [method.upper(), url, token, body_str])
+                                    status_code, resp_text = int(res.get("status", 0)), str(res.get("text", ""))
+                                except Exception:
+                                    pass
+                            resp_q.put((True, (status_code, resp_text)))
+                        except Exception as exc:
+                            resp_q.put((False, exc))
+                finally:
+                    for obj, m in ((page, "close"), (browser, "close"), (pw, "stop")):
+                        if obj is not None:
+                            try:
+                                getattr(obj, m)()
+                            except Exception:
+                                pass
+
+            def fetch(
+                self,
+                method: str,
+                url: str,
+                token: Optional[str] = None,
+                json_payload: Optional[Dict[str, Any]] = None,
+            ) -> Tuple[int, str]:
+                resp_q: "queue.Queue[Tuple[bool, Any]]" = queue.Queue(maxsize=1)
+                self._req_q.put((method, url, token, json_payload, resp_q))
+                ok, result = resp_q.get(timeout=90)
+                if ok:
+                    return result  # type: ignore[no-any-return]
+                raise result
+
+            def close(self) -> None:
+                self._req_q.put(None)
+                self._thread.join(timeout=10)
+
+        return _PlaywrightBrowserWorker()
 
     def _browser_fetch(
         self,
@@ -161,43 +214,20 @@ class MeroshareAPIClient:
         token: Optional[str] = None,
         json_payload: Optional[Dict[str, Any]] = None,
     ) -> Tuple[int, str]:
-        """Execute HTTP fetch inside genuine Chromium origin (bypasses F5 BIG-IP ASM JS challenges)."""
-        fetch_script = """async ([method, url, token, bodyStr]) => {
-            const headers = { 'Accept': 'application/json, text/plain, */*' };
-            if (token) headers['Authorization'] = token;
-            const opts = { method: method, headers: headers };
-            if (bodyStr !== null) {
-                headers['Content-Type'] = 'application/json';
-                opts.body = bodyStr;
-            }
-            const res = await fetch(url, opts);
-            const text = await res.text();
-            return { status: res.status, text: text };
-        }"""
-        page, ephemeral = self._ensure_thread_browser_page()
+        """Execute HTTP fetch inside genuine Chromium origin on a clean worker thread (asyncio-safe)."""
+        state = getattr(self._local, "session_state", None)
+        if state and state.get("active"):
+            worker = state.get("worker")
+            if worker is None:
+                worker = self._start_browser_worker()
+                state["worker"] = worker
+            return worker.fetch(method, url, token=token, json_payload=json_payload)  # type: ignore[no-any-return]
+
+        worker = self._start_browser_worker()
         try:
-            body_str = json.dumps(json_payload) if json_payload is not None else None
-            res = page.evaluate(fetch_script, [method.upper(), url, token, body_str])
-            status_code, resp_text = int(res.get("status", 0)), str(res.get("text", ""))
-            # Cold-start F5 JS telemetry may need page networkidle on very first fetch
-            if self.is_waf_rejected(status_code, resp_text):
-                try:
-                    page.wait_for_load_state("networkidle", timeout=4000)
-                    res = page.evaluate(fetch_script, [method.upper(), url, token, body_str])
-                    status_code, resp_text = int(res.get("status", 0)), str(res.get("text", ""))
-                except Exception:
-                    pass
-            return status_code, resp_text
+            return worker.fetch(method, url, token=token, json_payload=json_payload)  # type: ignore[no-any-return]
         finally:
-            if ephemeral:
-                pw, browser, pg = getattr(self._local, "ephemeral", (None, None, None))
-                self._local.ephemeral = (None, None, None)
-                for obj, m in ((pg, "close"), (browser, "close"), (pw, "stop")):
-                    if obj is not None:
-                        try:
-                            getattr(obj, m)()
-                        except Exception:
-                            pass
+            worker.close()
 
     def _init_session(self) -> None:
         """Initialize or reset HTTP session with authentic Chrome impersonation."""

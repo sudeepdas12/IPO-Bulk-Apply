@@ -50,17 +50,17 @@ def render_allotment_results(
         if f"res_toggle_{i}" not in st.session_state:
             st.session_state[f"res_toggle_{i}"] = True
 
-    # Mode Selector
+    # Mode Selector (Default to official https://iporesult.cdsc.com.np/ portal)
     engine_options = [
-        "Meroshare Direct Portal (Recommended — Demat login, bypasses CDSC WAF)",
-        "CDSC Browser AI Solver (No login, Chrome + Neural CAPTCHA solver, bypasses WAF)",
-        "CDSC Public Portal (BOID only, instant check)",
+        "CDSC IPO Result Portal — iporesult.cdsc.com.np (Recommended, instant on result day)",
+        "Meroshare Direct Portal — meroshare.cdsc.com.np (Demat login, updates after bank sync)",
+        "CDSC Direct HTTP API — iporesult.cdsc.com.np (BOID only, fast HTTP)",
     ]
-    if st.session_state.pop("switch_to_meroshare", False):
+    if st.session_state.pop("switch_to_browser", False):
         st.session_state.res_engine_mode = engine_options[0]
-    elif st.session_state.pop("switch_to_browser", False):
+    elif st.session_state.pop("switch_to_meroshare", False):
         st.session_state.res_engine_mode = engine_options[1]
-    elif "res_engine_mode" not in st.session_state:
+    elif "res_engine_mode" not in st.session_state or st.session_state.res_engine_mode not in engine_options:
         st.session_state.res_engine_mode = engine_options[0]
 
     query_mode = st.radio(
@@ -68,10 +68,10 @@ def render_allotment_results(
         options=engine_options,
         key="res_engine_mode",
         horizontal=True,
-        help="Meroshare Direct bypasses WAF via Demat session. Browser AI solves CDSC public captcha with Chrome. CDSC Public uses direct API.",
+        help="CDSC IPO Result Portal checks https://iporesult.cdsc.com.np/ directly via Chrome. Meroshare Direct checks your Demat Application Report.",
     )
+    is_browser_mode = "CDSC IPO Result Portal" in query_mode
     is_meroshare_mode = "Meroshare Direct" in query_mode
-    is_browser_mode = "Browser AI" in query_mode
 
     vault_health = acc_mgr.check_vault_health()
     if is_meroshare_mode and vault_health.get("cross_machine_locked"):
@@ -166,6 +166,13 @@ def render_allotment_results(
                                 st.session_state.meroshare_result_companies_msg = msg_m
                         else:
                             ok, msg, comps = result_checker.get_company_list(force_refresh=True)
+                            if is_browser_mode and getattr(result_checker, "is_waf_active", False):
+                                live_browser_comps = CDSCBrowserChecker().fetch_company_list()
+                                if live_browser_comps:
+                                    comps = live_browser_comps
+                                    msg = f"Fetched {len(comps)} live companies from iporesult.cdsc.com.np"
+                                    result_checker._save_cache_companies(comps)
+                                    result_checker.is_waf_active = False
                             if comps:
                                 st.session_state.result_companies = comps
                                 st.session_state.result_companies_msg = msg

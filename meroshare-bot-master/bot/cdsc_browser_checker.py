@@ -76,6 +76,64 @@ class CDSCBrowserChecker:
                 logger.warning("Could not initialize ddddocr: %s", e)
         return self._ocr
 
+    def fetch_company_list(self) -> List[Dict[str, Any]]:
+        """Fetch live published IPO company list directly from https://iporesult.cdsc.com.np/ via browser."""
+        browser_exe = find_browser_executable()
+        if not browser_exe:
+            return []
+        try:
+            from playwright.sync_api import sync_playwright
+
+            from bot.api_client import MeroshareAPIClient
+        except ImportError:
+            return []
+
+        port = find_free_port()
+        temp_dir = tempfile.mkdtemp(prefix="cdsc_list_")
+        proc = subprocess.Popen(
+            [
+                browser_exe,
+                f"--remote-debugging-port={port}",
+                f"--user-data-dir={temp_dir}",
+                "--no-first-run",
+                "--no-default-browser-check",
+                "https://iporesult.cdsc.com.np/",
+            ],
+            stdout=subprocess.DEVNULL,
+            stderr=subprocess.DEVNULL,
+        )
+        time.sleep(2.5)
+        try:
+            MeroshareAPIClient.ensure_windows_proactor_policy()
+            with sync_playwright() as p:
+                browser = p.chromium.connect_over_cdp(f"http://127.0.0.1:{port}")
+                context = browser.contexts[0]
+                page = context.pages[0] if context.pages else context.new_page()
+                page.wait_for_load_state("domcontentloaded", timeout=15000)
+                time.sleep(1.0)
+                data = page.evaluate("""async () => {
+                    const r = await fetch('https://iporesult.cdsc.com.np/result/companyShares/fileUploaded');
+                    if (!r.ok) return null;
+                    return await r.json();
+                }""")
+                browser.close()
+                if isinstance(data, dict):
+                    body = data.get("body", {})
+                    if isinstance(body, dict) and isinstance(body.get("companyShareList"), list):
+                        return body["companyShareList"]
+                    if isinstance(body, list):
+                        return body
+        except Exception as exc:
+            logger.warning("Could not fetch live iporesult.cdsc.com.np company list: %s", exc)
+        finally:
+            try:
+                proc.terminate()
+                proc.kill()
+            except Exception:
+                pass
+            shutil.rmtree(temp_dir, ignore_errors=True)
+        return []
+
     def check_accounts_batch(
         self,
         company_name: str,

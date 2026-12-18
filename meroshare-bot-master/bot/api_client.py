@@ -6,6 +6,7 @@ import asyncio
 import contextlib
 import json
 import logging
+import os
 import queue
 import random
 import re
@@ -80,6 +81,7 @@ class MeroshareAPIClient:
     @classmethod
     def _start_sync_playwright(cls) -> Any:
         """Start Playwright sync manager with Windows Proactor policy guaranteed."""
+        os.environ.setdefault("NODE_NO_WARNINGS", "1")
         cls.ensure_windows_proactor_policy()
         from playwright.sync_api import sync_playwright
 

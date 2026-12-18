@@ -86,7 +86,7 @@ def render_allotment_results(
                 icon=":material/lock_reset:",
             )
         with col_switch:
-            if st.button("Switch to Browser AI (No Login)", icon=":material/smart_toy:", width="stretch", key="dpapi_switch_browser_solver"):
+            if st.button("Switch to CDSC Portal", icon=":material/open_in_browser:", width="stretch", key="dpapi_switch_browser_solver"):
                 st.session_state.switch_to_browser = True
                 st.rerun()
 
@@ -126,14 +126,14 @@ def render_allotment_results(
         is_waf = getattr(result_checker, "is_waf_active", False) or "WAF" in comp_msg
         if is_waf:
             if is_meroshare_mode:
-                st.caption("ℹ️ *Company list loaded from verified allotment database. Meroshare Direct Portal bypasses all CDSC WAF restrictions.*")
+                st.caption("Company list loaded from verified allotment database. Meroshare Direct Portal bypasses all CDSC WAF restrictions.")
             elif is_browser_mode:
-                st.caption("ℹ️ *Company list loaded from verified allotment database. Browser AI Solver handles CAPTCHA and WAF verification.*")
+                st.caption("Company list loaded from verified allotment database. CDSC Result Portal runs directly in Chrome for live verification.")
             else:
                 st.info(
                     "**Public CDSC Portal Restricted:** The public endpoint (`iporesult.cdsc.com.np`) restricted direct script queries from this network IP. "
                     "The list below is loaded safely from the verified allotment database.\n\n"
-                    "💡 **Recommendation:** Switch to **Meroshare Direct Portal** above for 100% verified results via Demat sessions with zero WAF blocks.",
+                    "**Recommendation:** Switch to **CDSC IPO Result Portal** or **Meroshare Direct Portal** above for verified results.",
                     icon=":material/shield:",
                 )
 
@@ -214,7 +214,7 @@ def render_allotment_results(
             name = acc.get("name", f"Account #{idx+1}")
             bank = acc.get("bank", "N/A")
 
-            c_chk, c_info = st.columns([0.4, 4.6], vertical_alignment="center")
+            c_chk, c_info = st.columns([0.25, 4.75], vertical_alignment="center")
             with c_chk:
                 is_checked = st.checkbox(
                     "Include",
@@ -242,7 +242,7 @@ def render_allotment_results(
             f"CDSC temporarily blocked automated requests from this network. Direct Demat verification is paused to prevent prolonging the restriction.\n\n"
             f"• **Lockout Status**: `{rem_str}`\n"
             f"• **Reason**: {cool_info.get('reason', 'CDSC Firewall temporary IP cooldown')}\n\n"
-            f"Wait for the restriction to expire, test one account manually, or switch to **CDSC Browser AI Solver** above for public verification without login.",
+            f"Wait for the restriction to expire, test one account manually, or switch to **CDSC IPO Result Portal** above for public verification without login.",
             icon=":material/lock_clock:",
         )
         c_ov1, c_ov2 = st.columns([3, 2], vertical_alignment="center")
@@ -259,7 +259,7 @@ def render_allotment_results(
     with col_btn:
         btn_clicked = st.button(
             f"Check allotment ({len(selected_accounts)} accounts)",
-            icon=":material/fact_check:",
+            icon=":material/verified:",
             disabled=not can_check,
             type="primary",
             width="stretch",
@@ -423,7 +423,7 @@ def render_allotment_results(
         with k1:
             st.metric("Total checked", total_checked, border=True)
         with k2:
-            st.metric("Allotted accounts", f"{allotted_count} 🎉", border=True)
+            st.metric("Allotted accounts", allotted_count, border=True)
         with k3:
             st.metric("Total shares allotted", f"{total_kitta} Kitta", border=True)
         with k4:
@@ -443,18 +443,18 @@ def render_allotment_results(
                 st.warning(
                     f"**CDSC WAF restriction detected for {blocked_count} queries.** "
                     "CDSC public portal blocked automated HTTP requests from this network. "
-                    "Use Meroshare Direct Portal or Browser AI Solver to bypass all WAF restrictions.",
+                    "Use Meroshare Direct Portal or CDSC IPO Result Portal (Chrome) for verified lookups.",
                     icon=":material/warning:",
                 )
             with c_switch:
                 col_sw1, col_sw2 = st.columns(2)
                 with col_sw1:
-                    if st.button("Direct Portal (0-WAF)", type="primary", icon=":material/swap_horiz:", width="stretch", key="waf_rescue_direct"):
+                    if st.button("Direct Portal", type="primary", icon=":material/swap_horiz:", width="stretch", key="waf_rescue_direct"):
                         st.session_state.switch_to_meroshare = True
                         st.session_state.trigger_auto_check = True
                         st.rerun()
                 with col_sw2:
-                    if st.button("Browser AI Solver", icon=":material/smart_toy:", width="stretch", key="waf_rescue_browser"):
+                    if st.button("CDSC Portal (Chrome)", icon=":material/open_in_browser:", width="stretch", key="waf_rescue_browser"):
                         st.session_state.switch_to_browser = True
                         st.session_state.trigger_auto_check = True
                         st.rerun()
@@ -496,26 +496,10 @@ def render_allotment_results(
             if mask_boid_opt and len(disp_boid) >= 16:
                 disp_boid = f"{disp_boid[:8]}••••{disp_boid[-4:]}"
 
-            # Visual Status Icon
-            if status == "Allotted":
-                status_icon = "🟢 Allotted"
-            elif status == "Not Allotted":
-                status_icon = "⚪ Not Allotted"
-            elif status == "Pending":
-                status_icon = "🕒 Pending"
-            elif status == "WAF Blocked":
-                status_icon = "🟡 WAF Blocked"
-            elif status == "Invalid BOID":
-                status_icon = "🔴 Invalid BOID"
-            elif status == "Not Applied":
-                status_icon = "🔵 Not Applied"
-            else:
-                status_icon = f"⚠️ {status}"
-
             rows_to_display.append({
                 "Applicant": applicant,
                 "BOID": disp_boid,
-                "Status": status_icon,
+                "Status": status,
                 "Allotted Kitta": f"{r['Allotted Kitta']} Kitta" if r["Allotted Kitta"] > 0 else "0",
                 "Server message": r["Message"],
             })

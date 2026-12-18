@@ -77,20 +77,22 @@ def render_portfolio(acc_mgr: AccountManager, api_client: Optional[MeroshareAPIC
 
         # Account checklist
         selected_accounts: List[Dict[str, Any]] = []
-        with st.expander("Filter Specific Accounts", expanded=not select_all):
-            cols = st.columns(3)
-            for idx, acc in enumerate(accounts):
-                acc_name = acc.get("name", f"Account #{idx+1}")
-                user = acc.get("username", "")
-                with cols[idx % 3]:
-                    is_checked = select_all or st.checkbox(
-                        f"{acc_name} ({user})",
-                        value=select_all,
-                        key=f"port_acc_check_{idx}",
-                        disabled=select_all,
-                    )
-                    if is_checked:
-                        selected_accounts.append(acc)
+        with st.expander("Filter specific accounts", expanded=not select_all):
+            if select_all:
+                st.caption(f"All {len(accounts)} registered accounts are selected. Uncheck 'Select All Accounts' above to pick individual accounts.")
+            else:
+                cols = st.columns(3)
+                for idx, acc in enumerate(accounts):
+                    acc_name = acc.get("name", f"Account #{idx+1}")
+                    user = acc.get("username", "")
+                    with cols[idx % 3]:
+                        is_checked = st.checkbox(
+                            f"{acc_name} ({user})",
+                            value=True,
+                            key=f"port_acc_check_{idx}",
+                        )
+                        if is_checked:
+                            selected_accounts.append(acc)
 
         if select_all:
             selected_accounts = accounts
@@ -469,8 +471,8 @@ def _render_portfolio_summary_and_tables(data: Dict[str, Any]) -> None:
             acc_val = acc["total_value"]
             acc_units = acc["total_units"]
 
-            status_icon = "🟢" if status == "SUCCESS" else "🔴"
-            with st.expander(f"{status_icon} **{acc_name}** (`{user}`) — Rs. {acc_val:,.2f} ({acc_units:,} units)"):
+            exp_icon = ":material/check_circle:" if status == "SUCCESS" else ":material/error:"
+            with st.expander(f"**{acc_name}** (`{user}`) — Rs. {acc_val:,.2f} ({acc_units:,} units)", icon=exp_icon):
                 if status == "FAILED":
                     st.error(f"Sync error: {acc.get('error', 'Unknown error')}")
                 elif not items:

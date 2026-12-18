@@ -26,7 +26,7 @@ def render_overview(
         st.title("Operations overview")
         st.caption("Live CDSC market scanner, Demat accounts portfolio summary, and recent activity.")
     with col_action:
-        if st.button("Apply for IPO", icon=":material/rocket_launch:", type="primary", width="stretch"):
+        if st.button("Apply for IPO", icon=":material/send:", type="primary", width="stretch"):
             st.session_state.nav_target = "Apply IPO"
             st.rerun()
 
@@ -112,7 +112,7 @@ def render_overview(
                     st.caption("Applicants")
                     st.markdown(f"**{issue.get('applicants', 0):,}**")
                 with m_btn:
-                    if st.button("Apply now", key=f"ov_apply_{idx}", icon=":material/rocket_launch:", width="stretch"):
+                    if st.button("Apply now", key=f"ov_apply_{idx}", icon=":material/arrow_forward:", width="stretch"):
                         st.session_state.target_company_input = issue.get("company_name", "")
                         st.session_state.selected_issue_data = issue
                         st.session_state.nav_target = "Apply IPO"

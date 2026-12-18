@@ -354,9 +354,9 @@ def render_accounts_registry(acc_mgr: AccountManager) -> None:
                         seen_in_csv.add(dedup_key)
 
                     status_label = (
-                        "🟢 Ready"
+                        "Ready"
                         if (not is_dup and is_valid)
-                        else ("🟡 Duplicate" if is_dup else f"🔴 Invalid: {'; '.join(val_errors)}")
+                        else ("Duplicate" if is_dup else f"Invalid: {'; '.join(val_errors)}")
                     )
 
                     preview_rows.append({

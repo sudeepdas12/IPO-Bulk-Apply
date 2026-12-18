@@ -67,7 +67,7 @@ from bot.ipo_result_checker import IPOResultChecker
 # Global Page Configuration & Modern SaaS Styling
 # -------------------------------------------------------------
 _brand_icon_path = root_dir / "assets" / "meroshare_autopilot.png"
-_page_icon: str = str(_brand_icon_path) if _brand_icon_path.exists() else "📈"
+_page_icon: str = str(_brand_icon_path) if _brand_icon_path.exists() else ":material/trending_up:"
 
 st.set_page_config(
     page_title="Meroshare AutoPilot",
@@ -210,11 +210,19 @@ button[data-testid="stBaseButton-secondary"]:disabled {
     color: #FFFFFF !important;
 }
 
-/* Clean Checkboxes & Radio Controls (Brand Blue, Never Default Red) */
+/* Clean Checkboxes & Radio Controls (Brand Blue, Crisp Unchecked Borders) */
 div[data-testid="stCheckbox"] label,
 div[data-testid="stRadio"] label {
     color: #0F172A !important;
     font-weight: 500 !important;
+}
+
+div[data-testid="stCheckbox"] label > span:first-child {
+    border-color: #94A3B8 !important;
+}
+
+div[data-testid="stRadio"] label > div:first-child {
+    border-color: #94A3B8 !important;
 }
 
 div[data-testid="stCheckbox"] input:checked + div,
@@ -301,19 +309,123 @@ div[data-testid="stDialog"] > div[role="dialog"] {
     padding: 1.5rem !important;
 }
 
-/* Input Fields Solid Clean Surface */
+/* Input Fields, Expanders, Dropdowns & File Uploaders — Bulletproof Light Surfaces */
+div[data-testid="stWidgetLabel"] p,
+div[data-testid="stWidgetLabel"] label,
+.stApp label[data-testid="stWidgetLabel"] {
+    color: #0F172A !important;
+    font-weight: 500 !important;
+}
+
+div[data-testid="stExpander"] {
+    background-color: #FFFFFF !important;
+    border: 1px solid #E2E8F0 !important;
+    border-radius: 10px !important;
+    overflow: hidden !important;
+}
+
+div[data-testid="stExpander"] details {
+    background-color: #FFFFFF !important;
+    border: none !important;
+}
+
+div[data-testid="stExpander"] summary,
+div[data-testid="stExpander"] summary:hover,
+div[data-testid="stExpander"] summary:focus {
+    background-color: #F8FAFC !important;
+    color: #0F172A !important;
+    border-bottom: 1px solid #E2E8F0 !important;
+}
+
+div[data-testid="stExpander"] summary p,
+div[data-testid="stExpander"] summary span,
+div[data-testid="stExpander"] summary svg {
+    color: #0F172A !important;
+    fill: #475569 !important;
+}
+
+div[data-testid="stExpanderDetails"] {
+    background-color: #FFFFFF !important;
+    color: #0F172A !important;
+}
+
 div[data-baseweb="input"],
 div[data-baseweb="base-input"],
-div[data-baseweb="select"] > div {
+div[data-baseweb="select"] > div,
+div[data-baseweb="textarea"] {
     background-color: #FFFFFF !important;
+    border: 1px solid #CBD5E1 !important;
     border-radius: 8px !important;
+    color: #0F172A !important;
+}
+
+div[data-baseweb="input"]:focus-within,
+div[data-baseweb="base-input"]:focus-within,
+div[data-baseweb="select"] > div:focus-within {
+    border-color: #2563EB !important;
+    box-shadow: 0 0 0 2px rgba(37, 99, 235, 0.14) !important;
 }
 
 div[data-baseweb="input"] input,
-div[data-baseweb="base-input"] input {
+div[data-baseweb="base-input"] input,
+div[data-baseweb="textarea"] textarea {
     color: #0F172A !important;
-    background-color: transparent !important;
+    background-color: #FFFFFF !important;
+    -webkit-text-fill-color: #0F172A !important;
     font-size: 14px !important;
+}
+
+div[data-baseweb="input"] input::placeholder,
+div[data-baseweb="base-input"] input::placeholder {
+    color: #94A3B8 !important;
+    -webkit-text-fill-color: #94A3B8 !important;
+}
+
+div[data-testid="stNumberInput"] button {
+    background-color: #F8FAFC !important;
+    color: #0F172A !important;
+    border-left: 1px solid #E2E8F0 !important;
+}
+
+div[data-testid="stNumberInput"] button:hover {
+    background-color: #EFF6FF !important;
+    color: #1D4ED8 !important;
+}
+
+div[data-baseweb="select"] span,
+div[data-baseweb="select"] div,
+div[data-baseweb="select"] svg {
+    color: #0F172A !important;
+}
+
+div[data-baseweb="popover"] ul[role="listbox"] {
+    background-color: #FFFFFF !important;
+    border: 1px solid #E2E8F0 !important;
+    border-radius: 10px !important;
+    box-shadow: 0 10px 25px -5px rgba(15, 23, 42, 0.12) !important;
+}
+
+div[data-baseweb="popover"] li[role="option"] {
+    background-color: #FFFFFF !important;
+    color: #0F172A !important;
+}
+
+div[data-baseweb="popover"] li[role="option"]:hover,
+div[data-baseweb="popover"] li[aria-selected="true"] {
+    background-color: #EFF6FF !important;
+    color: #1D4ED8 !important;
+}
+
+section[data-testid="stFileUploaderDropzone"] {
+    background-color: #F8FAFC !important;
+    border: 1.5px dashed #CBD5E1 !important;
+    border-radius: 10px !important;
+    color: #0F172A !important;
+}
+
+section[data-testid="stFileUploaderDropzone"] small,
+section[data-testid="stFileUploaderDropzone"] span {
+    color: #475569 !important;
 }
 
 /* Form Container in Dialogs */
@@ -398,38 +510,38 @@ def view_settings() -> None:
 page_overview = st.Page(
     view_overview,
     title="Overview",
-    icon=":material/dashboard:",
+    icon=":material/space_dashboard:",
     default=True,
 )
 page_apply = st.Page(
     view_apply,
     title="Apply IPO",
-    icon=":material/rocket_launch:",
+    icon=":material/send:",
 )
 page_results = st.Page(
     view_results,
     title="Allotment results",
-    icon=":material/fact_check:",
+    icon=":material/verified:",
 )
 page_portfolio = st.Page(
     view_portfolio,
     title="My portfolio",
-    icon=":material/pie_chart:",
+    icon=":material/account_balance_wallet:",
 )
 page_accounts = st.Page(
     view_accounts,
     title="Accounts",
-    icon=":material/group:",
+    icon=":material/badge:",
 )
 page_history = st.Page(
     view_history,
     title="Run history",
-    icon=":material/history:",
+    icon=":material/receipt_long:",
 )
 page_settings = st.Page(
     view_settings,
     title="Settings",
-    icon=":material/tune:",
+    icon=":material/settings:",
 )
 
 pg = st.navigation(
@@ -446,7 +558,7 @@ pg = st.navigation(
 _brand_logo_html = (
     '<div style="background: linear-gradient(135deg, #2563EB, #38BDF8); width:38px; height:38px; '
     'border-radius:10px; display:flex; align-items:center; justify-content:center; '
-    'box-shadow: 0 0 12px rgba(56, 189, 248, 0.35);"><span style="font-size:18px;">📈</span></div>'
+    'box-shadow: 0 2px 12px rgba(56, 189, 248, 0.35); font-weight:800; color:#FFFFFF; font-size:15px;">MA</div>'
 )
 if _brand_icon_path.exists():
     try:

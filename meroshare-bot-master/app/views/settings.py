@@ -82,7 +82,7 @@ def render_settings_view() -> None:
                 config.set("general", "engine", new_engine_val)
                 config.set("general", "fast_mode", "true" if pace_delay <= 0.1 else "false")
                 _save_config(config)
-                st.toast("Execution parameters saved to config.ini", icon="💾")
+                st.toast("Execution parameters saved to config.ini", icon=":material/check_circle:")
 
     # Vault Security & Encryption At Rest
     from bot.account_manager import AccountManager
@@ -102,12 +102,12 @@ def render_settings_view() -> None:
             if is_enc:
                 if st.button("Convert to Plaintext (Decrypt)", icon=":material/lock_open:", width="stretch"):
                     acc_mgr.decrypt_vault()
-                    st.toast("Vault decrypted to plaintext.", icon="🔓")
+                    st.toast("Vault decrypted to plaintext.", icon=":material/lock_open:")
                     st.rerun()
             else:
                 if st.button("Encrypt Vault (Windows DPAPI)", type="primary", icon=":material/lock:", width="stretch"):
                     acc_mgr.encrypt_vault()
-                    st.toast("Vault successfully encrypted with DPAPI!", icon="🔒")
+                    st.toast("Vault successfully encrypted with DPAPI!", icon=":material/lock:")
                     st.rerun()
 
     # Vault & Audit History Backup / Export Container
@@ -223,7 +223,7 @@ def render_settings_view() -> None:
                 config.set("telegram", "bot_token", tok_input)
                 config.set("telegram", "chat_id", cid_input)
                 _save_config(config)
-                st.toast("Telegram credentials persisted to config.ini!", icon="💾")
+                st.toast("Telegram credentials persisted to config.ini!", icon=":material/check_circle:")
                 st.success("Telegram credentials persisted to config.ini!", icon=":material/check_circle:")
 
         with c_btn2:

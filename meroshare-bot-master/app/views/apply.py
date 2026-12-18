@@ -297,7 +297,7 @@ def render_apply_workflow(
         )
 
         btn_label = "Run dry-run preview" if is_dry_run else "Submit live application"
-        btn_icon = ":material/visibility:" if is_dry_run else ":material/rocket_launch:"
+        btn_icon = ":material/visibility:" if is_dry_run else ":material/send:"
 
         if st.button(btn_label, type="primary", icon=btn_icon, disabled=not can_submit, width="stretch"):
             _execute_application_run(
@@ -518,10 +518,10 @@ def _execute_application_run(
 
         col_c1, col_c2 = st.columns(2)
         with col_c1:
-            if st.button("Check allotment results", icon=":material/fact_check:", width="stretch", key="nav_to_res_btn"):
+            if st.button("Check allotment results", icon=":material/verified:", width="stretch", key="nav_to_res_btn"):
                 st.session_state.nav_target = "Allotment results"
                 st.rerun()
         with col_c2:
-            if st.button("View run history audit", icon=":material/history:", width="stretch", key="nav_to_hist_btn"):
+            if st.button("View run history audit", icon=":material/receipt_long:", width="stretch", key="nav_to_hist_btn"):
                 st.session_state.nav_target = "Run history"
                 st.rerun()

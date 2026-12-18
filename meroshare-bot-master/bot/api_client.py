@@ -700,34 +700,44 @@ class MeroshareAPIClient:
         }
         try:
             resp = self._request_with_retry("POST", url, headers=headers, json_payload=payload, timeout=45)
-            if resp.status_code == 200:
+            if resp.status_code == 200 and not self.is_waf_rejected(resp.status_code, resp.text):
                 data = resp.json()
                 if isinstance(data, dict):
                     return data
-            # Fallback to alternate endpoint if any
-            alt_url = f"{BASE_URL}/meroShare/portfolio/"
-            resp_alt = self._request_with_retry("POST", alt_url, headers=headers, json_payload=payload)
-            if resp_alt.status_code == 200:
-                data_alt = resp_alt.json()
-                if isinstance(data_alt, dict):
-                    return data_alt
-            logger.warning("Portfolio endpoint responded with status %d", resp.status_code)
+            elif self.is_waf_rejected(resp.status_code, resp.text):
+                b_status, b_text = self._browser_fetch("POST", url, token=token, json_payload=payload)
+                if b_status == 200 and not self.is_waf_rejected(b_status, b_text):
+                    b_data = json.loads(b_text)
+                    if isinstance(b_data, dict):
+                        return b_data
+                logger.warning("Browser fetch for myPortfolio returned status %d", b_status)
+            else:
+                # Fallback to alternate endpoint if non-WAF error
+                alt_url = f"{BASE_URL}/meroShare/portfolio/"
+                resp_alt = self._request_with_retry("POST", alt_url, headers=headers, json_payload=payload)
+                if resp_alt.status_code == 200 and not self.is_waf_rejected(resp_alt.status_code, resp_alt.text):
+                    data_alt = resp_alt.json()
+                    if isinstance(data_alt, dict):
+                        return data_alt
+                logger.warning("Portfolio endpoint responded with status %d", resp.status_code)
         except Exception as exc:
             logger.warning("Could not fetch portfolio for DEMAT %s via API: %s", demat, exc)
 
-        # Fallback to authentic headless browser context to bypass F5 BIG-IP WAF block on myPortfolio/
-        cap = (account_creds or {}).get("capital_id", "")
-        usr = (account_creds or {}).get("username", "")
-        pwd = (account_creds or {}).get("password", "")
-        return self.get_portfolio_via_browser(
-            token=token,
-            demat=demat,
-            client_code=client_code,
-            page=browser_page,
-            capital_id=cap,
-            username=usr,
-            password=pwd,
-        )
+        # Final fallback via explicit browser_page if provided by caller
+        if browser_page is not None:
+            cap = (account_creds or {}).get("capital_id", "")
+            usr = (account_creds or {}).get("username", "")
+            pwd = (account_creds or {}).get("password", "")
+            return self.get_portfolio_via_browser(
+                token=token,
+                demat=demat,
+                client_code=client_code,
+                page=browser_page,
+                capital_id=cap,
+                username=usr,
+                password=pwd,
+            )
+        return None
 
     @staticmethod
     def _matches_company_query(item: Dict[str, Any], company_name: str) -> bool:

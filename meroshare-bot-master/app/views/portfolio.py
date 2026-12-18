@@ -135,41 +135,18 @@ def _execute_portfolio_sync(accounts: List[Dict[str, Any]], api_client: Meroshar
     fail_count = 0
     circuit_breaker_triggered = False
 
-    # Initialize batch browser context to allow fast (~0.2s) WAF-bypassed portfolio fetching
-    browser_proc = None
-    browser_page = None
-    playwright_ctx = None
-    try:
-        import subprocess
-        import tempfile
-
-        from playwright.sync_api import sync_playwright
-
-        from bot.cdsc_browser_checker import find_browser_executable, find_free_port
-
-        exe = find_browser_executable()
-        if exe:
-            port = find_free_port()
-            tmp_dir = tempfile.mkdtemp(prefix="ms_batch_port_")
-            browser_proc = subprocess.Popen(
-                [exe, f"--remote-debugging-port={port}", f"--user-data-dir={tmp_dir}", "--headless=new", "about:blank"],
-                stdout=subprocess.DEVNULL,
-                stderr=subprocess.DEVNULL,
-            )
-            time.sleep(1.0)
-            api_client.ensure_windows_proactor_policy()
-            playwright_ctx = sync_playwright().start()
-            browser_conn = playwright_ctx.chromium.connect_over_cdp(f"http://127.0.0.1:{port}")
-            browser_page = browser_conn.contexts[0].new_page()
-            browser_page.goto("https://meroshare.cdsc.com.np/", timeout=15000)
-    except Exception as exc:
-        logger.warning("Could not pre-initialize batch browser session for portfolio: %s", exc)
+    # Reuse a single Playwright Chromium session across the entire batch (~0.3s per account)
+    session_ctx = api_client.browser_session()
+    if session_ctx is not None:
+        session_ctx.__enter__()
 
     try:
         for idx, acc in enumerate(accounts):
             acc_name = acc.get("name", f"Account #{idx+1}")
             cap_id = str(acc.get("capital_id") or acc.get("capitalid") or acc.get("CapitalID") or "").strip()
             user = str(acc.get("username") or acc.get("Username") or "").strip()
+            if user.isdigit() and len(user) < 8:
+                user = user.zfill(8)
             pwd = str(acc.get("password") or acc.get("Password") or "").strip()
 
             # Fallback to extract DP ID if 16-digit BOID is present
@@ -234,31 +211,26 @@ def _execute_portfolio_sync(accounts: List[Dict[str, Any]], api_client: Meroshar
                     break
                 continue
 
-            # Get own detail for demat / boid and clientCode
+            # Get own detail for demat / boid and clientCode (with deterministic fallback)
             user_detail = api_client.get_user_details(token)
             demat = ""
             client_code = ""
             if user_detail:
-                demat = str(user_detail.get("demat") or user_detail.get("boid") or "")
-                client_code = str(user_detail.get("clientCode") or "")
+                demat = str(user_detail.get("demat") or user_detail.get("boid") or "").strip()
+                client_code = str(user_detail.get("clientCode") or "").strip()
+            if not demat and cap_id and user:
+                demat = f"{cap_id}{user.zfill(8) if user.isdigit() else user}"
+            if not client_code and cap_id:
+                client_code = cap_id[3:] if cap_id.startswith("130") else cap_id
 
-            # Query portfolio with authentic browser fallback if CDSC WAF blocks direct REST endpoint
+            # Query portfolio using shared Playwright browser_session when WAF blocks direct REST
             account_creds = {"capital_id": cap_id, "username": user, "password": pwd}
-            try:
-                port_res = api_client.get_portfolio(
-                    token,
-                    demat=demat,
-                    client_code=client_code,
-                    account_creds=account_creds,
-                    browser_page=browser_page,
-                )
-            except TypeError:
-                port_res = api_client.get_portfolio(
-                    token,
-                    demat=demat,
-                    client_code=client_code,
-                    account_creds=account_creds,
-                )
+            port_res = api_client.get_portfolio(
+                token,
+                demat=demat,
+                client_code=client_code,
+                account_creds=account_creds,
+            )
             if not port_res:
                 fail_count += 1
                 account_breakdown.append({
@@ -345,21 +317,12 @@ def _execute_portfolio_sync(accounts: List[Dict[str, Any]], api_client: Meroshar
                 "total_units": acc_total_units,
             })
 
-            time.sleep(1.0)
+            if idx + 1 < total_accs:
+                time.sleep(1.5)
     finally:
-        if browser_page:
+        if session_ctx is not None:
             try:
-                browser_page.close()
-            except Exception:
-                pass
-        if playwright_ctx:
-            try:
-                playwright_ctx.stop()
-            except Exception:
-                pass
-        if browser_proc:
-            try:
-                browser_proc.kill()
+                session_ctx.__exit__(None, None, None)
             except Exception:
                 pass
 

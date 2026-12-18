@@ -11,7 +11,6 @@ import streamlit as st
 
 from bot.account_manager import AccountManager
 from bot.api_client import MeroshareAPIClient
-from bot.cdsc_browser_checker import CDSCBrowserChecker
 from bot.cooldown_manager import CooldownManager
 from bot.executor import is_ip_cooldown_signal
 from bot.ipo_result_checker import IPOResultChecker
@@ -53,16 +52,16 @@ def render_allotment_results(
         if f"res_toggle_{i}" not in st.session_state:
             st.session_state[f"res_toggle_{i}"] = True
 
-    # Mode Selector (Default to official https://iporesult.cdsc.com.np/ portal)
+    # Mode Selector: Automated Meroshare Direct (default, no popup browser/CAPTCHA)
+    # vs Official CDSC Result Portal Manual BOID Assistant (instant on result day)
     engine_options = [
-        "CDSC IPO Result Portal — iporesult.cdsc.com.np (Recommended, instant on result day)",
-        "Meroshare Direct Portal — meroshare.cdsc.com.np (Demat login, updates after bank sync)",
-        "CDSC Direct HTTP API — iporesult.cdsc.com.np (BOID only, fast HTTP)",
+        "Meroshare Direct Portal (Automated — Zero CAPTCHA, no browser popup)",
+        "Official CDSC Result Portal — iporesult.cdsc.com.np (Manual BOID Assistant, instant on result day)",
     ]
     if st.session_state.pop("switch_to_browser", False):
-        st.session_state.res_engine_mode = engine_options[0]
-    elif st.session_state.pop("switch_to_meroshare", False):
         st.session_state.res_engine_mode = engine_options[1]
+    elif st.session_state.pop("switch_to_meroshare", False):
+        st.session_state.res_engine_mode = engine_options[0]
     elif "res_engine_mode" not in st.session_state or st.session_state.res_engine_mode not in engine_options:
         st.session_state.res_engine_mode = engine_options[0]
 
@@ -71,10 +70,13 @@ def render_allotment_results(
         options=engine_options,
         key="res_engine_mode",
         horizontal=True,
-        help="CDSC IPO Result Portal checks https://iporesult.cdsc.com.np/ directly via Chrome. Meroshare Direct checks your Demat Application Report.",
+        help=(
+            "Meroshare Direct checks your Demat Application Report automatically with zero CAPTCHA. "
+            "Official CDSC Result Portal provides one-click access and copy-ready BOIDs for iporesult.cdsc.com.np."
+        ),
     )
-    is_browser_mode = "CDSC IPO Result Portal" in query_mode
-    is_meroshare_mode = "Meroshare Direct" in query_mode
+    is_manual_portal = "Manual BOID Assistant" in query_mode
+    is_meroshare_mode = not is_manual_portal
 
     vault_health = acc_mgr.check_vault_health()
     if is_meroshare_mode and vault_health.get("cross_machine_locked"):
@@ -86,9 +88,55 @@ def render_allotment_results(
                 icon=":material/lock_reset:",
             )
         with col_switch:
-            if st.button("Switch to CDSC Portal", icon=":material/open_in_browser:", width="stretch", key="dpapi_switch_browser_solver"):
+            if st.button("Open BOID Assistant", icon=":material/open_in_new:", width="stretch", key="dpapi_switch_browser_solver"):
                 st.session_state.switch_to_browser = True
                 st.rerun()
+
+    if is_manual_portal:
+        with st.container(border=True):
+            st.markdown("### Official CDSC Result Portal (`iporesult.cdsc.com.np`)")
+            st.caption(
+                "CDSC protects iporesult.cdsc.com.np with F5 Bot Defense and per-BOID CAPTCHA, which blocks automated browsers. "
+                "Open the official portal in your normal browser below and copy BOIDs directly from your account list."
+            )
+            c_link, _ = st.columns([2, 3])
+            with c_link:
+                st.link_button(
+                    "Open iporesult.cdsc.com.np in browser",
+                    url="https://iporesult.cdsc.com.np/",
+                    type="primary",
+                    icon=":material/open_in_new:",
+                    width="stretch",
+                )
+
+            st.write("")
+            boid_rows: List[Dict[str, str]] = []
+            for idx, acc in enumerate(accounts):
+                uname = str(acc.get("username") or acc.get("Username") or "").strip()
+                cap_id = str(acc.get("capital_id") or acc.get("capitalid") or acc.get("CapitalID") or "").strip()
+                boid = str(acc.get("boid", "")).strip() or (
+                    f"{cap_id}{uname.zfill(8) if uname.isdigit() else uname}" if cap_id and uname else ""
+                )
+                boid_rows.append({
+                    "Applicant": str(acc.get("name", f"Account #{idx + 1}")),
+                    "16-Digit BOID": boid,
+                    "Bank": str(acc.get("bank", "N/A")),
+                })
+
+            st.dataframe(pd.DataFrame(boid_rows), width="stretch", hide_index=True)
+
+            csv_boids = pd.DataFrame(boid_rows).to_csv(index=False).encode("utf-8")
+            c_dl, _ = st.columns([2, 3])
+            with c_dl:
+                st.download_button(
+                    "Download BOID list (CSV)",
+                    data=csv_boids,
+                    file_name="demat_boids_for_cdsc_result.csv",
+                    mime="text/csv",
+                    icon=":material/download:",
+                    width="stretch",
+                )
+        return
 
     # 1. Company Selection (use real Meroshare companyShareIds when in Meroshare Direct mode)
     direct_client_for_list = api_client or MeroshareAPIClient()
@@ -125,17 +173,7 @@ def render_allotment_results(
 
         is_waf = getattr(result_checker, "is_waf_active", False) or "WAF" in comp_msg
         if is_waf:
-            if is_meroshare_mode:
-                st.caption("Company list loaded from verified allotment database. Meroshare Direct Portal bypasses all CDSC WAF restrictions.")
-            elif is_browser_mode:
-                st.caption("Company list loaded from verified allotment database. CDSC Result Portal runs directly in Chrome for live verification.")
-            else:
-                st.info(
-                    "**Public CDSC Portal Restricted:** The public endpoint (`iporesult.cdsc.com.np`) restricted direct script queries from this network IP. "
-                    "The list below is loaded safely from the verified allotment database.\n\n"
-                    "**Recommendation:** Switch to **CDSC IPO Result Portal** or **Meroshare Direct Portal** above for verified results.",
-                    icon=":material/shield:",
-                )
+            st.caption("Company list loaded from verified allotment database. Meroshare Direct Portal checks your Demat Application Report directly.")
 
         entry_method = st.radio(
             "Selection method",
@@ -169,13 +207,6 @@ def render_allotment_results(
                                 st.session_state.meroshare_result_companies_msg = msg_m
                         else:
                             ok, msg, comps = result_checker.get_company_list(force_refresh=True)
-                            if is_browser_mode and getattr(result_checker, "is_waf_active", False):
-                                live_browser_comps = CDSCBrowserChecker().fetch_company_list()
-                                if live_browser_comps:
-                                    comps = live_browser_comps
-                                    msg = f"Fetched {len(comps)} live companies from iporesult.cdsc.com.np"
-                                    result_checker._save_cache_companies(comps)
-                                    result_checker.is_waf_active = False
                             if comps:
                                 st.session_state.result_companies = comps
                                 st.session_state.result_companies_msg = msg
@@ -273,33 +304,52 @@ def render_allotment_results(
         total_accs = len(selected_accounts)
         direct_client = api_client or MeroshareAPIClient()
 
-        if is_browser_mode:
-            prog_bar.progress(10, text="Launching authentic Chrome browser instance...")
-            browser_checker = CDSCBrowserChecker()
-
-            def b_callback(cur: int, tot: int, text: str) -> None:
-                pct = int((cur / tot) * 100) if tot > 0 else 0
-                prog_bar.progress(pct, text=text)
-
-            browser_results = browser_checker.check_accounts_batch(
-                company_name=str(selected_comp_name),
-                accounts=selected_accounts,
-                progress_callback=b_callback,
-            )
-
-            for acc, res_info in zip(selected_accounts, browser_results):
+        session_ctx = direct_client.browser_session()
+        if session_ctx is not None:
+            session_ctx.__enter__()
+        try:
+            for idx, acc in enumerate(selected_accounts, start=1):
                 name = acc["name"]
                 boid = acc["boid"]
+                prog_pct = int(((idx - 1) / total_accs) * 100)
+                prog_bar.progress(prog_pct, text=f"Querying {name} ({idx}/{total_accs})...")
+
+                if selected_comp_id is None:
+                    continue
+
+                res_info = result_checker.check_via_meroshare(
+                    direct_client,
+                    acc,
+                    int(selected_comp_id),
+                    company_name=selected_comp_name,
+                )
+
                 allotted = bool(res_info.get("allotted", False))
                 kitta = int(res_info.get("kitta", 0))
                 msg = str(res_info.get("message", ""))
                 status_code = str(res_info.get("status", ""))
 
+                is_cooldown_hit = is_ip_cooldown_signal(status_code, msg)
+
+                # Canonical UI status
                 if allotted:
                     status_label = "Allotted"
-                elif "INVALID" in status_code:
+                elif is_cooldown_hit:
+                    status_label = "IP Cooldown"
+                elif status_code == "WAF_BLOCKED" or "WAF" in msg:
+                    status_label = "WAF Blocked"
+                elif "INVALID" in status_code or "Invalid BOID" in msg:
                     status_label = "Invalid BOID"
-                elif status_code == "NOT_ALLOTTED" or "not allotted" in msg.lower():
+                elif status_code == "NOT_APPLIED":
+                    status_label = "Not Applied"
+                elif status_code == "PENDING":
+                    status_label = "Pending (Bank Sync)"
+                elif (
+                    "not allotted" in msg.lower()
+                    or "not alloted" in msg.lower()
+                    or "sorry" in msg.lower()
+                    or status_code == "NOT_ALLOTTED"
+                ):
                     status_label = "Not Allotted"
                 else:
                     status_label = status_code.replace("_", " ").title() or "Checked"
@@ -312,94 +362,32 @@ def render_allotment_results(
                     "Message": msg,
                     "raw_account": acc,
                 })
-        else:
-            session_ctx = direct_client.browser_session() if is_meroshare_mode else None
+
+                # Circuit breaker on first IP cooldown response
+                if is_cooldown_hit:
+                    cooldown_mgr.record_cooldown(reason=msg, duration_minutes=15)
+                    for rem_idx in range(idx + 1, total_accs + 1):
+                        rem_acc = selected_accounts[rem_idx - 1]
+                        rem_name = rem_acc["name"]
+                        rem_boid = rem_acc["boid"]
+                        results_list.append({
+                            "Applicant": rem_name,
+                            "BOID": rem_boid,
+                            "Status": "Deferred (Cooldown)",
+                            "Allotted Kitta": 0,
+                            "Message": "CDSC temporarily blocked this IP. Remaining accounts were not attempted.",
+                            "raw_account": rem_acc,
+                        })
+                    break
+
+                if idx < total_accs:
+                    time.sleep(0.8)
+        finally:
             if session_ctx is not None:
-                session_ctx.__enter__()
-            try:
-                for idx, acc in enumerate(selected_accounts, start=1):
-                    name = acc["name"]
-                    boid = acc["boid"]
-                    prog_pct = int(((idx - 1) / total_accs) * 100)
-                    prog_bar.progress(prog_pct, text=f"Querying {name} ({idx}/{total_accs})...")
-
-                    if selected_comp_id is None:
-                        continue
-
-                    if is_meroshare_mode:
-                        res_info = result_checker.check_via_meroshare(
-                            direct_client,
-                            acc,
-                            int(selected_comp_id),
-                            company_name=selected_comp_name,
-                        )
-                    else:
-                        res_info = result_checker.check_boid(int(selected_comp_id), boid)
-
-                    allotted = bool(res_info.get("allotted", False))
-                    kitta = int(res_info.get("kitta", 0))
-                    msg = str(res_info.get("message", ""))
-                    status_code = str(res_info.get("status", ""))
-
-                    is_cooldown_hit = is_ip_cooldown_signal(status_code, msg)
-
-                    # Canonical UI status
-                    if allotted:
-                        status_label = "Allotted"
-                    elif is_cooldown_hit:
-                        status_label = "IP Cooldown"
-                    elif status_code == "WAF_BLOCKED" or "WAF" in msg:
-                        status_label = "WAF Blocked"
-                    elif "INVALID" in status_code or "Invalid BOID" in msg:
-                        status_label = "Invalid BOID"
-                    elif status_code == "NOT_APPLIED":
-                        status_label = "Not Applied"
-                    elif status_code == "PENDING":
-                        status_label = "Pending"
-                    elif (
-                        "not allotted" in msg.lower()
-                        or "not alloted" in msg.lower()
-                        or "sorry" in msg.lower()
-                        or status_code == "NOT_ALLOTTED"
-                    ):
-                        status_label = "Not Allotted"
-                    else:
-                        status_label = status_code.replace("_", " ").title() or "Checked"
-
-                    results_list.append({
-                        "Applicant": name,
-                        "BOID": boid,
-                        "Status": status_label,
-                        "Allotted Kitta": kitta if allotted else 0,
-                        "Message": msg,
-                        "raw_account": acc,
-                    })
-
-                    # Circuit breaker on first IP cooldown response
-                    if is_meroshare_mode and is_cooldown_hit:
-                        cooldown_mgr.record_cooldown(reason=msg, duration_minutes=15)
-                        for rem_idx in range(idx + 1, total_accs + 1):
-                            rem_acc = selected_accounts[rem_idx - 1]
-                            rem_name = rem_acc["name"]
-                            rem_boid = rem_acc["boid"]
-                            results_list.append({
-                                "Applicant": rem_name,
-                                "BOID": rem_boid,
-                                "Status": "Deferred (Cooldown)",
-                                "Allotted Kitta": 0,
-                                "Message": "CDSC temporarily blocked this IP. Remaining accounts were not attempted.",
-                                "raw_account": rem_acc,
-                            })
-                        break
-
-                    if idx < total_accs:
-                        time.sleep(0.8 if is_meroshare_mode else 1.5)
-            finally:
-                if session_ctx is not None:
-                    try:
-                        session_ctx.__exit__(None, None, None)
-                    except Exception:
-                        pass
+                try:
+                    session_ctx.__exit__(None, None, None)
+                except Exception:
+                    pass
 
         prog_bar.progress(100, text="Verification complete.")
         st.session_state.last_check_results = results_list
@@ -429,7 +417,8 @@ def render_allotment_results(
         with k4:
             st.metric("Allotment rate", f"{success_rate:.1f}%", border=True)
 
-        # Clear IP Cooldown banner if cooldown occurred
+        # Clear IP Cooldown or Pending Bank Sync guidance
+        pending_count = sum(1 for r in check_results if "pending" in str(r.get("Status", "")).lower())
         if any("cooldown" in str(r.get("Status", "")).lower() for r in check_results):
             st.error(
                 "**CDSC access temporarily limited**\n\n"
@@ -437,27 +426,39 @@ def render_allotment_results(
                 "Wait for the restriction to expire, then test one account manually on the official Meroshare portal.",
                 icon=":material/shield:",
             )
+        elif pending_count > 0:
+            c_pend_info, c_pend_btn = st.columns([3, 1.5], vertical_alignment="center")
+            with c_pend_info:
+                st.info(
+                    f"**{pending_count} account(s) are awaiting Meroshare bank settlement (`Pending (Bank Sync)`).** "
+                    "Meroshare updates `Allotted` / `Not Allotted` 1–2 days after CDSC publishes results. "
+                    "For instant result-day checking, open the official CDSC Result Portal in your browser.",
+                    icon=":material/schedule:",
+                )
+            with c_pend_btn:
+                st.link_button(
+                    "Open iporesult.cdsc.com.np",
+                    url="https://iporesult.cdsc.com.np/",
+                    type="primary",
+                    icon=":material/open_in_new:",
+                    width="stretch",
+                )
         elif blocked_count > 0 and any(r["Status"] == "WAF Blocked" for r in check_results):
-            c_warn, c_switch = st.columns([3, 2], vertical_alignment="center")
+            c_warn, c_switch = st.columns([3, 1.5], vertical_alignment="center")
             with c_warn:
                 st.warning(
                     f"**CDSC WAF restriction detected for {blocked_count} queries.** "
-                    "CDSC public portal blocked automated HTTP requests from this network. "
-                    "Use Meroshare Direct Portal or CDSC IPO Result Portal (Chrome) for verified lookups.",
+                    "Switch to the Official CDSC Result Portal in your normal browser for manual lookup.",
                     icon=":material/warning:",
                 )
             with c_switch:
-                col_sw1, col_sw2 = st.columns(2)
-                with col_sw1:
-                    if st.button("Direct Portal", type="primary", icon=":material/swap_horiz:", width="stretch", key="waf_rescue_direct"):
-                        st.session_state.switch_to_meroshare = True
-                        st.session_state.trigger_auto_check = True
-                        st.rerun()
-                with col_sw2:
-                    if st.button("CDSC Portal (Chrome)", icon=":material/open_in_browser:", width="stretch", key="waf_rescue_browser"):
-                        st.session_state.switch_to_browser = True
-                        st.session_state.trigger_auto_check = True
-                        st.rerun()
+                st.link_button(
+                    "Open iporesult.cdsc.com.np",
+                    url="https://iporesult.cdsc.com.np/",
+                    type="primary",
+                    icon=":material/open_in_new:",
+                    width="stretch",
+                )
 
         st.write("")
 
@@ -535,7 +536,7 @@ def render_allotment_results(
                     failed_boids = {
                         str(r.get("BOID", "")).strip()
                         for r in check_results
-                        if r["Status"] not in ("Allotted", "Not Allotted", "Not Applied", "Pending")
+                        if r["Status"] not in ("Allotted", "Not Allotted", "Not Applied", "Pending", "Pending (Bank Sync)")
                     }
                     retry_target_indices: List[int] = []
                     for orig_i, orig_acc in enumerate(accounts):

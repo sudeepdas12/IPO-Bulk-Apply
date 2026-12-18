@@ -1,0 +1,24 @@
+{
+  "manifest_version": 3,
+  "name": "Meroshare AutoPilot — CDSC Result Helper",
+  "version": "1.0.0",
+  "description": "Human-in-the-loop BOID queue and CSV result logger for iporesult.cdsc.com.np. You complete each CAPTCHA; the helper fills the next BOID and records outcomes.",
+  "icons": {
+    "48": "icon48.png",
+    "128": "icon128.png"
+  },
+  "content_scripts": [
+    {
+      "matches": ["https://iporesult.cdsc.com.np/*"],
+      "js": ["page_observer.js"],
+      "world": "MAIN",
+      "run_at": "document_start"
+    },
+    {
+      "matches": ["https://iporesult.cdsc.com.np/*"],
+      "js": ["content.js"],
+      "css": ["styles.css"],
+      "run_at": "document_idle"
+    }
+  ]
+}

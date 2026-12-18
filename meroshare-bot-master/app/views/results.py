@@ -2,8 +2,11 @@
 
 from __future__ import annotations
 
+import csv
+import io
 import logging
 import time
+from pathlib import Path
 from typing import Any, Dict, List, Optional
 
 import pandas as pd
@@ -123,8 +126,8 @@ def render_allotment_results(
             with c_hdr:
                 st.markdown("### Official CDSC Result Portal (`iporesult.cdsc.com.np`)")
                 st.caption(
-                    "CDSC requires human CAPTCHA verification in a standard browser on iporesult.cdsc.com.np. "
-                    "Open the portal side-by-side, click Copy on each BOID below, and record outcomes in one click."
+                    "Use the bundled Chrome Helper inside your normal browser: it auto-fills each 16-digit BOID, "
+                    "focuses the CAPTCHA box so you just type the code and press Enter, logs every outcome, and exports a CSV."
                 )
             with c_open:
                 st.link_button(
@@ -133,6 +136,72 @@ def render_allotment_results(
                     type="primary",
                     icon=":material/open_in_new:",
                     width="stretch",
+                )
+
+            # Locate bundled Chrome Helper folder path
+            helper_candidates = [
+                Path.cwd() / "cdsc-result-helper",
+                Path(__file__).resolve().parent.parent.parent.parent / "cdsc-result-helper",
+            ]
+            helper_dir = next((p for p in helper_candidates if p.exists()), helper_candidates[0])
+
+            # 1-Click Chrome Helper Export + Setup + Import
+            boid_export_df = pd.DataFrame([
+                {"Applicant": r["Applicant"], "16-Digit BOID": r["BOID"], "Bank": r["Bank"]}
+                for r in boid_entries
+            ])
+            boid_csv_bytes = boid_export_df.to_csv(index=False).encode("utf-8")
+
+            h_col1, h_col2 = st.columns([2, 2], vertical_alignment="center")
+            with h_col1:
+                st.download_button(
+                    f"Download BOIDs for Chrome Helper ({total_boids} accounts)",
+                    data=boid_csv_bytes,
+                    file_name="boids_for_cdsc_helper.csv",
+                    mime="text/csv",
+                    icon=":material/download:",
+                    width="stretch",
+                    key="dl_boids_for_helper",
+                )
+            with h_col2:
+                uploaded_res = st.file_uploader(
+                    "Import Results CSV from Chrome Helper",
+                    type=["csv"],
+                    key="import_chrome_helper_csv",
+                    label_visibility="collapsed",
+                    help="Upload the cdsc_ipo_results_*.csv downloaded from the Chrome Helper to load all outcomes into the tally below.",
+                )
+                if uploaded_res is not None:
+                    upload_sig = f"{uploaded_res.name}:{uploaded_res.size}"
+                    if st.session_state.get("_last_helper_csv_sig") != upload_sig:
+                        try:
+                            raw_txt = uploaded_res.getvalue().decode("utf-8-sig")
+                            imported_cnt = 0
+                            for row_dict in csv.DictReader(io.StringIO(raw_txt)):
+                                b_val = str(row_dict.get("BOID") or row_dict.get("16-Digit BOID") or "").strip()
+                                st_val = str(row_dict.get("Status") or "").strip()
+                                k_raw = str(row_dict.get("Allotted Kitta") or "0").strip()
+                                k_val = int(k_raw) if k_raw.isdigit() else 0
+                                if b_val and st_val and st_val.lower() not in ("pending", "pending check"):
+                                    outcomes[b_val] = {"Status": st_val, "Kitta": k_val}
+                                    imported_cnt += 1
+                            st.session_state._last_helper_csv_sig = upload_sig
+                            if imported_cnt > 0:
+                                st.toast(f"Imported {imported_cnt} result(s) from Chrome Helper.", icon=":material/check_circle:")
+                                st.rerun()
+                        except Exception as exc:
+                            st.error(f"Could not parse Chrome Helper CSV: {exc}", icon=":material/error:")
+
+            with st.expander("How to install the Chrome Helper extension (one-time, 30 seconds)", expanded=False):
+                st.markdown(
+                    "1. Open **`chrome://extensions`** (or **`edge://extensions`**) in your browser.\n"
+                    "2. Turn **ON** **Developer mode** (top-right corner).\n"
+                    "3. Click **Load unpacked** and select this folder:"
+                )
+                st.code(str(helper_dir), language=None)
+                st.caption(
+                    "Then click 'Download BOIDs for Chrome Helper' above, open iporesult.cdsc.com.np, "
+                    "load the CSV in the floating top-right panel, pick the IPO company, and click Start Queue."
                 )
 
             # Live tally KPIs

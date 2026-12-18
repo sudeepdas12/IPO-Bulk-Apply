@@ -102,6 +102,8 @@ class AccountManager:
             name = row[0].strip()
             capital_id = row[1].strip()
             username = row[2].strip()
+            if username.isdigit() and len(username) < 8:
+                username = username.zfill(8)
             password = decrypt_text(row[3].strip(), self.master_passphrase)
             bank = row[4].strip()
             kitta = row[5].strip()

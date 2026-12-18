@@ -99,10 +99,13 @@ class Account:
 
     def clean(self) -> "Account":
         """Returns a sanitized account with trimmed fields."""
+        clean_user = self.username.strip()
+        if clean_user.isdigit() and len(clean_user) < 8:
+            clean_user = clean_user.zfill(8)
         return Account(
             name=self.name.strip(),
             capital_id=self.capital_id.strip(),
-            username=self.username.strip(),
+            username=clean_user,
             password=self.password.strip(),
             bank=self.bank.strip(),
             kitta=str(self.kitta).strip() or "10",
@@ -115,8 +118,11 @@ class Account:
 
     @property
     def boid(self) -> str:
-        """Constructs 16-digit BOID from capital_id and username if standard format."""
-        return f"{self.capital_id.strip()}{self.username.strip()}"
+        """Constructs 16-digit BOID from capital_id and zero-padded 8-digit username."""
+        u = self.username.strip()
+        if u.isdigit() and len(u) < 8:
+            u = u.zfill(8)
+        return f"{self.capital_id.strip()}{u}"
 
     def masked_password(self) -> str:
         """Returns a masked representation of the password."""
@@ -152,10 +158,13 @@ class Account:
     @classmethod
     def from_dict(cls, data: Dict[str, Any]) -> "Account":
         """Instantiates an Account from a dictionary."""
+        raw_user = str(data.get("username", "") or data.get("Username", "")).strip()
+        if raw_user.isdigit() and len(raw_user) < 8:
+            raw_user = raw_user.zfill(8)
         return cls(
             name=str(data.get("name", "")).strip(),
             capital_id=str(data.get("capital_id", "") or data.get("CapitalID", "")).strip(),
-            username=str(data.get("username", "") or data.get("Username", "")).strip(),
+            username=raw_user,
             password=str(data.get("password", "") or data.get("Password", "")).strip(),
             bank=str(data.get("bank", "") or data.get("Bank", "")).strip(),
             kitta=str(data.get("kitta", "10") or data.get("Kitta", "10")).strip() or "10",

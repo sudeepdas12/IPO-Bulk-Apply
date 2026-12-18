@@ -184,7 +184,8 @@ class IPOResultChecker:
             if resp.status_code == 200 and not self._is_waf_response(resp):
                 try:
                     data = resp.json()
-                    companies = data.get("body", [])
+                    body = data.get("body", [])
+                    companies = body.get("companyShareList", []) if isinstance(body, dict) else (body if isinstance(body, list) else [])
                     if companies:
                         self._cached_companies = companies
                         self.is_waf_active = False

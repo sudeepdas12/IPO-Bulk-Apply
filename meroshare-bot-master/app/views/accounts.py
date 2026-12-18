@@ -322,6 +322,8 @@ def render_accounts_registry(acc_mgr: AccountManager) -> None:
                     name_val = _cell(r, "name", 0)
                     cap_val = _cell(r, "capital_id", 1)
                     user_val = _cell(r, "username", 2)
+                    if user_val.isdigit() and len(user_val) < 8:
+                        user_val = user_val.zfill(8)
                     pwd_val = _cell(r, "password", 3)
                     bank_val = _cell(r, "bank", 4)
                     raw_kitta = _cell(r, "kitta", 5, "10")

@@ -154,6 +154,7 @@ class CDSCBrowserChecker:
                 time.sleep(0.4)
 
                 # Search and select company in ng-select input with typing support
+                full_target = re.sub(r"[^\w\s]", "", company_name.lower()).strip()
                 clean_target = re.sub(r"\(.*?\)", "", company_name.lower())
                 clean_target = re.sub(r"[^\w\s]", "", clean_target).strip()
                 found_option = False
@@ -167,18 +168,31 @@ class CDSCBrowserChecker:
                     except Exception:
                         pass
 
-                # Read all filtered options
+                # Read all filtered options (prefer exact full-name match first so General Public != Foreign Employment)
                 options = page.locator(".ng-dropdown-panel .ng-option").all()
                 option_texts: List[str] = []
                 for opt in options:
                     opt_text = opt.inner_text().strip()
                     option_texts.append(opt_text)
-                    clean_opt = re.sub(r"\(.*?\)", "", opt_text.lower())
-                    clean_opt = re.sub(r"[^\w\s]", "", clean_opt).strip()
-                    if clean_target and clean_opt and (clean_target in clean_opt or clean_opt in clean_target):
+                    full_opt = re.sub(r"[^\w\s]", "", opt_text.lower()).strip()
+                    if full_target and full_opt and (full_target == full_opt or full_target in full_opt):
                         opt.click()
                         found_option = True
                         break
+
+                if not found_option:
+                    # Prefer General Public option when target did not specify a reserved group
+                    prefer_gp = not any(k in full_target for k in ("foreign", "migrant", "local", "affected", "employee"))
+                    for opt in options:
+                        opt_text = opt.inner_text().strip()
+                        clean_opt = re.sub(r"\(.*?\)", "", opt_text.lower())
+                        clean_opt = re.sub(r"[^\w\s]", "", clean_opt).strip()
+                        if clean_target and clean_opt and (clean_target in clean_opt or clean_opt in clean_target):
+                            if prefer_gp and any(k in opt_text.lower() for k in ("foreign", "migrant", "local", "affected")):
+                                continue
+                            opt.click()
+                            found_option = True
+                            break
 
                 if not found_option:
                     # Match meaningful company tokens (never silently pick unrelated company)

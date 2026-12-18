@@ -14,23 +14,23 @@ headless = false
 enableCORS = false
 enableXsrfProtection = false
 
-# Locked Theme: Main page is locked to clean light mode; Sidebar is locked to Midnight Navy
+# Locked Theme: Crisp Light Canvas + Deep Midnight Navy Sidebar
 [theme]
 base = "light"
-primaryColor = "#1D4ED8"
+primaryColor = "#2563EB"
 backgroundColor = "#F8FAFC"
-secondaryBackgroundColor = "#FFFFFF"
+secondaryBackgroundColor = "#F1F5F9"
 codeBackgroundColor = "#F1F5F9"
 textColor = "#0F172A"
-linkColor = "#1D4ED8"
+linkColor = "#2563EB"
 borderColor = "#E2E8F0"
-codeTextColor = "#334155"
+codeTextColor = "#1E293B"
 showWidgetBorder = true
 showSidebarBorder = true
 baseRadius = "10px"
-buttonRadius = "10px"
+buttonRadius = "8px"
 
-# Premium Modern Typography (Plus Jakarta Sans + JetBrains Mono)
+# Modern Typography (Plus Jakarta Sans + JetBrains Mono)
 font = "'Plus Jakarta Sans':https://fonts.googleapis.com/css2?family=Plus+Jakarta+Sans:wght@400;500;600;700;800&display=swap"
 headingFont = "'Plus Jakarta Sans':https://fonts.googleapis.com/css2?family=Plus+Jakarta+Sans:wght@600;700;800&display=swap"
 codeFont = "'JetBrains Mono':https://fonts.googleapis.com/css2?family=JetBrains+Mono:wght@400;500;600&display=swap"
@@ -42,7 +42,7 @@ headingFontWeights = [800, 700, 700, 600, 600, 500]
 metricValueFontSize = "2rem"
 metricValueFontWeight = 800
 linkUnderline = false
-paddingTop = "1rem"
+paddingTop = "1.25rem"
 paddingBottom = "3rem"
 
 # Semantic Financial Indicators
@@ -50,12 +50,12 @@ greenColor = "#059669"
 redColor = "#DC2626"
 yellowColor = "#D97706"
 orangeColor = "#EA580C"
-blueColor = "#1D4ED8"
+blueColor = "#2563EB"
 violetColor = "#6366F1"
 grayColor = "#64748B"
 
 chartCategoricalColors = [
-    "#1D4ED8",
+    "#2563EB",
     "#059669",
     "#6366F1",
     "#D97706",
@@ -65,16 +65,16 @@ chartCategoricalColors = [
 ]
 
 dataframeBorderColor = "#E2E8F0"
-dataframeHeaderBackgroundColor = "#F8FAFC"
+dataframeHeaderBackgroundColor = "#F1F5F9"
 dataframeHeaderTextColor = "#0F172A"
 
 # Dark Midnight Navy Sidebar (Locked)
 [theme.sidebar]
-backgroundColor = "#0A192F"
-secondaryBackgroundColor = "#112240"
-codeBackgroundColor = "#112240"
+backgroundColor = "#0F172A"
+secondaryBackgroundColor = "#1E293B"
+codeBackgroundColor = "#1E293B"
 textColor = "#F8FAFC"
-borderColor = "#1E3A5F"
+borderColor = "#1E293B"
 primaryColor = "#38BDF8"
 linkColor = "#60A5FA"
 paddingTop = "0.75rem"

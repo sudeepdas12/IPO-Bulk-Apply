@@ -43,7 +43,7 @@ def render_overview(
         st.metric("Completed runs", len(history), border=True)
     with kpi4:
         gw_status = st.session_state.get("gateway_status", "Online")
-        st.metric("CDSC gateway", gw_status, delta="Operational", delta_color="normal", border=True)
+        st.metric("CDSC gateway", gw_status, border=True)
 
     st.write("")
 
@@ -118,8 +118,7 @@ def render_overview(
                         st.session_state.nav_target = "Apply IPO"
                         st.rerun()
     else:
-        with st.container(border=True):
-            st.info("No active market issues currently open on CDSC.", icon=":material/info:")
+        st.info("No active market issues currently open on CDSC.", icon=":material/info:")
 
     st.write("")
 

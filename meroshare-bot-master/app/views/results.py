@@ -31,6 +31,9 @@ def render_allotment_results(
     accounts = acc_mgr.load_accounts()
     if not accounts:
         st.warning("No Demat accounts registered. Add accounts in the Accounts registry to check results.", icon=":material/warning:")
+        if st.button("Go to accounts registry", type="primary", icon=":material/group:", width="content"):
+            st.session_state.nav_target = "Accounts"
+            st.rerun()
         return
 
     # Pre-render state updates to prevent StreamlitWidgetAlreadyInstantiatedError

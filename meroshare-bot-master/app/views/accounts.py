@@ -29,13 +29,13 @@ def add_account_dialog(acc_mgr: AccountManager) -> None:
 
         with col2:
             cap_id = st.text_input("Capital ID / DP code*", placeholder="e.g. 13016500")
-            password = st.text_input("Password*", type="password")
+            password = st.text_input("Password*", type="password", placeholder="Enter Meroshare password")
             branch = st.text_input("Branch name", placeholder="e.g. Kathmandu Main")
             txn_pin = st.text_input("4-digit transaction PIN*", type="password", max_chars=4, placeholder="e.g. 1234")
             company = st.text_input("Preferred target company (optional)", placeholder="e.g. Upper Tamakoshi")
 
         st.write("")
-        submit = st.form_submit_button("Save account", icon=":material/save:", width="stretch")
+        submit = st.form_submit_button("Save account", type="primary", icon=":material/save:", width="stretch")
 
         if submit:
             new_acc = {
@@ -97,7 +97,7 @@ def edit_credentials_dialog(acc_mgr: AccountManager, accounts: List[Dict[str, An
             new_company = st.text_input("Target company override", value=curr_acc.get("company", ""))
 
         st.write("")
-        submit = st.form_submit_button("Update account", icon=":material/check:", width="stretch")
+        submit = st.form_submit_button("Update account", type="primary", icon=":material/check:", width="stretch")
 
         if submit:
             updated_dict = {
@@ -152,7 +152,7 @@ def delete_account_dialog(acc_mgr: AccountManager, accounts: List[Dict[str, Any]
 
 def render_accounts_registry(acc_mgr: AccountManager) -> None:
     """Render the main account registry view with read-only masking and dialogs."""
-    st.title("Account registry")
+    st.title("Accounts")
     st.caption("Secure management of applicant Demat accounts with masked secrets and protected storage.")
 
     accounts = acc_mgr.load_accounts()
@@ -160,7 +160,7 @@ def render_accounts_registry(acc_mgr: AccountManager) -> None:
     vault_health = acc_mgr.check_vault_health()
     if vault_health.get("cross_machine_locked"):
         st.error(
-            f"⚠️ **DPAPI Machine-Lock Detected ({vault_health['failed_count']} accounts with locked credentials):**\n\n"
+            f"**DPAPI Machine-Lock Detected ({vault_health['failed_count']} accounts with locked credentials):**\n\n"
             "These accounts were encrypted with Windows DPAPI on another computer. Windows DPAPI keys cannot be transferred across PCs. "
             "Please click **Edit credentials** below or re-import your CSV on this PC to store their passwords for automated application.",
             icon=":material/lock_reset:",
@@ -169,7 +169,7 @@ def render_accounts_registry(acc_mgr: AccountManager) -> None:
     # Action Toolbar
     act_col1, act_col2, act_col3, act_col4 = st.columns([1.5, 1.5, 1.5, 1.5], vertical_alignment="center")
     with act_col1:
-        if st.button("Add account", icon=":material/person_add:", width="stretch"):
+        if st.button("Add account", type="primary", icon=":material/person_add:", width="stretch"):
             add_account_dialog(acc_mgr)
     with act_col2:
         if st.button("Edit credentials", icon=":material/key:", disabled=len(accounts) == 0, width="stretch"):
@@ -223,8 +223,7 @@ def render_accounts_registry(acc_mgr: AccountManager) -> None:
         df = pd.DataFrame(display_rows)
         st.dataframe(df, width="stretch", hide_index=True)
     else:
-        with st.container(border=True):
-            st.info("No Demat accounts currently registered. Click 'Add account' to register your first applicant.", icon=":material/info:")
+        st.info("No Demat accounts currently registered. Click 'Add account' to register your first applicant.", icon=":material/info:")
 
     st.write("")
 

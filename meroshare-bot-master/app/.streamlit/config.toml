@@ -1,0 +1,81 @@
+[logger]
+level = "info"
+hideWelcomeMessage = true
+
+[browser]
+gatherUsageStats = false
+
+[client]
+toolbarMode = "minimal"
+showErrorDetails = false
+
+[server]
+headless = false
+enableCORS = false
+enableXsrfProtection = false
+
+# Locked Theme: Crisp Light Canvas + Deep Midnight Navy Sidebar
+[theme]
+base = "light"
+primaryColor = "#2563EB"
+backgroundColor = "#F8FAFC"
+secondaryBackgroundColor = "#F1F5F9"
+codeBackgroundColor = "#F1F5F9"
+textColor = "#0F172A"
+linkColor = "#2563EB"
+borderColor = "#E2E8F0"
+codeTextColor = "#1E293B"
+showWidgetBorder = true
+showSidebarBorder = true
+baseRadius = "10px"
+buttonRadius = "8px"
+
+# Modern Typography (Plus Jakarta Sans + JetBrains Mono)
+font = "'Plus Jakarta Sans':https://fonts.googleapis.com/css2?family=Plus+Jakarta+Sans:wght@400;500;600;700;800&display=swap"
+headingFont = "'Plus Jakarta Sans':https://fonts.googleapis.com/css2?family=Plus+Jakarta+Sans:wght@600;700;800&display=swap"
+codeFont = "'JetBrains Mono':https://fonts.googleapis.com/css2?family=JetBrains+Mono:wght@400;500;600&display=swap"
+baseFontSize = 15
+baseFontWeight = 400
+codeFontSize = "13px"
+headingFontSizes = ["28px", "22px", "18px", "16px", "14px", "12px"]
+headingFontWeights = [800, 700, 700, 600, 600, 500]
+metricValueFontSize = "2rem"
+metricValueFontWeight = 800
+linkUnderline = false
+paddingTop = "1.25rem"
+paddingBottom = "3rem"
+
+# Semantic Financial Indicators
+greenColor = "#059669"
+redColor = "#DC2626"
+yellowColor = "#D97706"
+orangeColor = "#EA580C"
+blueColor = "#2563EB"
+violetColor = "#6366F1"
+grayColor = "#64748B"
+
+chartCategoricalColors = [
+    "#2563EB",
+    "#059669",
+    "#6366F1",
+    "#D97706",
+    "#DC2626",
+    "#0284C7",
+    "#64748B",
+]
+
+dataframeBorderColor = "#E2E8F0"
+dataframeHeaderBackgroundColor = "#F1F5F9"
+dataframeHeaderTextColor = "#0F172A"
+
+# Dark Midnight Navy Sidebar (Locked)
+[theme.sidebar]
+backgroundColor = "#0F172A"
+secondaryBackgroundColor = "#1E293B"
+codeBackgroundColor = "#1E293B"
+textColor = "#F8FAFC"
+borderColor = "#1E293B"
+primaryColor = "#38BDF8"
+linkColor = "#60A5FA"
+paddingTop = "0.75rem"
+paddingBottom = "2rem"

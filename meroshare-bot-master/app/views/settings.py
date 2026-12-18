@@ -95,9 +95,9 @@ def render_settings_view() -> None:
         sec_col1, sec_col2 = st.columns([3, 2])
         with sec_col1:
             if is_enc:
-                st.success("🔒 **Vault Encryption Active:** Passwords and PINs in `demats.txt` are encrypted on disk with your Windows User Key (DPAPI).", icon=":material/lock:")
+                st.success("**Vault encryption active:** Passwords and PINs in `demats.txt` are encrypted on disk with your Windows User Key (DPAPI).", icon=":material/lock:")
             else:
-                st.warning("⚠️ **Plaintext Storage:** Credentials in `demats.txt` are currently stored in plaintext. Encrypt to protect against unauthorized disk inspection.", icon=":material/lock_open:")
+                st.warning("**Plaintext storage:** Credentials in `demats.txt` are currently stored in plaintext. Encrypt to protect against unauthorized disk inspection.", icon=":material/lock_open:")
         with sec_col2:
             if is_enc:
                 if st.button("Convert to Plaintext (Decrypt)", icon=":material/lock_open:", width="stretch"):
@@ -178,7 +178,7 @@ def render_settings_view() -> None:
             "I have exported my accounts and want to erase all stored credentials from this folder for clean distribution.",
             key="confirm_clean_wipe",
         )
-        if st.button("Wipe All Stored Accounts & History", type="secondary", icon=":material/delete_forever:", disabled=not confirm_wipe, width="stretch"):
+        if st.button("Wipe all stored accounts & history", key="wipe_all_btn", type="secondary", icon=":material/delete_forever:", disabled=not confirm_wipe, width="stretch"):
             acc_mgr.save_accounts([], encrypt_secrets=False)
             hist_mgr.clear()
             st.success("All accounts and audit histories wiped! The folder is now completely clean and ready for distribution.", icon=":material/check_circle:")

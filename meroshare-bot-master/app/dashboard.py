@@ -92,29 +92,41 @@ html, body, [class*="css"] {
     letter-spacing: -0.01em;
 }
 
+/* Neutralize noisy inline code colors (BOIDs, usernames, tickers) */
+.stApp code:not(pre code) {
+    background-color: #F1F5F9 !important;
+    color: #1E293B !important;
+    border: 1px solid #E2E8F0 !important;
+    border-radius: 6px !important;
+    padding: 0.1em 0.42em !important;
+    font-size: 0.86em !important;
+    font-weight: 500 !important;
+}
+
 /* Crisp White Elevated Cards for Main View Page */
 div[data-testid="stVerticalBlock"] > div[data-testid="stContainer"][border="true"],
 div[data-testid="stContainer"][data-border="true"] {
     background: #FFFFFF !important;
     border: 1px solid #E2E8F0 !important;
-    border-radius: 10px !important;
-    box-shadow: 0 1px 3px 0 rgba(0, 0, 0, 0.04), 0 1px 2px -1px rgba(0, 0, 0, 0.03) !important;
-    transition: all 0.2s cubic-bezier(0.4, 0, 0.2, 1) !important;
+    border-radius: 12px !important;
+    box-shadow: 0 1px 3px 0 rgba(15, 23, 42, 0.04), 0 1px 2px -1px rgba(15, 23, 42, 0.03) !important;
+    transition: border-color 0.2s ease, box-shadow 0.2s ease !important;
 }
 
 div[data-testid="stContainer"][data-border="true"]:hover {
     border-color: #CBD5E1 !important;
-    box-shadow: 0 4px 12px -2px rgba(0, 0, 0, 0.06), 0 2px 4px -2px rgba(0, 0, 0, 0.04) !important;
+    box-shadow: 0 4px 12px -2px rgba(15, 23, 42, 0.06), 0 2px 4px -2px rgba(15, 23, 42, 0.04) !important;
 }
 
-/* Stat KPI Cards with Accent Top Bar */
+/* Stat KPI Cards with Equal Height & Accent Top Bar */
 div[data-testid="stMetric"] {
     background: #FFFFFF !important;
     border: 1px solid #E2E8F0 !important;
     border-top: 3px solid #2563EB !important;
-    border-radius: 8px !important;
-    padding: 0.9rem 1.2rem !important;
-    box-shadow: 0 1px 3px rgba(0, 0, 0, 0.04) !important;
+    border-radius: 10px !important;
+    padding: 0.95rem 1.2rem !important;
+    box-shadow: 0 1px 3px rgba(15, 23, 42, 0.04) !important;
+    height: 100% !important;
 }
 
 div[data-testid="stMetricValue"] {
@@ -127,23 +139,31 @@ div[data-testid="stMetricLabel"] {
     color: #64748B !important;
 }
 
-/* Primary Action Buttons */
-button[kind="primary"] {
+/* Primary Action Buttons (Enabled Only) */
+button[kind="primary"]:not(:disabled),
+button[data-testid="stBaseButton-primary"]:not(:disabled),
+button[data-testid="stBaseButton-primaryFormSubmit"]:not(:disabled) {
     background: linear-gradient(135deg, #2563EB 0%, #1D4ED8 100%) !important;
-    border: 1px solid rgba(255, 255, 255, 0.2) !important;
+    border: 1px solid #1D4ED8 !important;
     border-radius: 8px !important;
     font-weight: 600 !important;
     color: #FFFFFF !important;
-    box-shadow: 0 2px 8px 0 rgba(37, 99, 235, 0.3) !important;
+    box-shadow: 0 2px 8px 0 rgba(37, 99, 235, 0.25) !important;
     transition: all 0.2s ease !important;
 }
 
-button[kind="primary"]:hover {
-    box-shadow: 0 4px 14px 0 rgba(37, 99, 235, 0.45) !important;
+button[kind="primary"]:not(:disabled):hover,
+button[data-testid="stBaseButton-primary"]:not(:disabled):hover,
+button[data-testid="stBaseButton-primaryFormSubmit"]:not(:disabled):hover {
+    background: linear-gradient(135deg, #1D4ED8 0%, #1E40AF 100%) !important;
+    box-shadow: 0 4px 14px 0 rgba(37, 99, 235, 0.38) !important;
     transform: translateY(-1px) !important;
 }
 
-button[kind="secondary"] {
+/* Secondary Action Buttons (Enabled Only) */
+button[kind="secondary"]:not(:disabled),
+button[data-testid="stBaseButton-secondary"]:not(:disabled),
+button[data-testid="stBaseButton-secondaryFormSubmit"]:not(:disabled) {
     background: #FFFFFF !important;
     border: 1px solid #CBD5E1 !important;
     border-radius: 8px !important;
@@ -152,31 +172,88 @@ button[kind="secondary"] {
     transition: all 0.2s ease !important;
 }
 
-button[kind="secondary"]:hover {
+button[kind="secondary"]:not(:disabled):hover,
+button[data-testid="stBaseButton-secondary"]:not(:disabled):hover,
+button[data-testid="stBaseButton-secondaryFormSubmit"]:not(:disabled):hover {
     background: #F8FAFC !important;
     border-color: #94A3B8 !important;
+    color: #0F172A !important;
+}
+
+/* Clear Visual Distinction for Disabled Buttons */
+button:disabled,
+button[disabled],
+button[kind="primary"]:disabled,
+button[kind="secondary"]:disabled,
+button[data-testid="stBaseButton-primary"]:disabled,
+button[data-testid="stBaseButton-secondary"]:disabled {
+    background: #F1F5F9 !important;
+    border: 1px solid #E2E8F0 !important;
+    color: #94A3B8 !important;
+    box-shadow: none !important;
+    transform: none !important;
+    cursor: not-allowed !important;
+    opacity: 0.78 !important;
+}
+
+/* Destructive Action Button (Factory Reset when enabled) */
+.st-key-wipe_all_btn button:not(:disabled) {
+    background: #FEF2F2 !important;
+    border: 1px solid #FCA5A5 !important;
+    color: #B91C1C !important;
+    font-weight: 600 !important;
+}
+
+.st-key-wipe_all_btn button:not(:disabled):hover {
+    background: #DC2626 !important;
+    border-color: #DC2626 !important;
+    color: #FFFFFF !important;
+}
+
+/* Clean Checkboxes & Radio Controls (Brand Blue, Never Default Red) */
+div[data-testid="stCheckbox"] label,
+div[data-testid="stRadio"] label {
+    color: #0F172A !important;
+    font-weight: 500 !important;
+}
+
+div[data-testid="stCheckbox"] input:checked + div,
+div[data-testid="stCheckbox"] [aria-checked="true"] {
+    accent-color: #2563EB !important;
 }
 
 /* Distinct Dark Midnight Navy Sidebar */
 section[data-testid="stSidebar"] {
-    border-right: 1px solid #1E3A5F !important;
-    background: #0A192F !important;
+    border-right: 1px solid #1E293B !important;
+    background: #0F172A !important;
 }
 
-section[data-testid="stSidebar"] * {
-    color: #F8FAFC !important;
+section[data-testid="stSidebar"] p,
+section[data-testid="stSidebar"] span,
+section[data-testid="stSidebar"] label,
+section[data-testid="stSidebar"] li {
+    color: #E2E8F0;
 }
 
 section[data-testid="stSidebar"] hr {
-    border-color: #1E3A5F !important;
+    border-color: #1E293B !important;
 }
 
 section[data-testid="stSidebar"] a {
-    color: #E2E8F0 !important;
+    color: #CBD5E1 !important;
+    border-radius: 8px !important;
+    transition: background-color 0.15s ease, color 0.15s ease !important;
 }
 
 section[data-testid="stSidebar"] a:hover {
-    color: #38BDF8 !important;
+    background-color: rgba(56, 189, 248, 0.10) !important;
+    color: #FFFFFF !important;
+}
+
+section[data-testid="stSidebar"] a[aria-current="page"] {
+    background-color: rgba(37, 99, 235, 0.24) !important;
+    color: #FFFFFF !important;
+    font-weight: 600 !important;
 }
 
 /* Slim Professional Scrollbars */
@@ -207,11 +284,12 @@ div[data-testid="InputInstructions"] * {
     margin: 0 !important;
 }
 
-/* Modal Dialog Backdrop & Elevation Protection */
+/* Modal Dialog Backdrop & Clean Centered Elevation */
 div[data-testid="stModal"] {
-    background-color: rgba(15, 23, 42, 0.65) !important;
-    backdrop-filter: blur(6px) !important;
-    -webkit-backdrop-filter: blur(6px) !important;
+    background-color: rgba(15, 23, 42, 0.55) !important;
+    backdrop-filter: blur(5px) !important;
+    -webkit-backdrop-filter: blur(5px) !important;
+    z-index: 1000010 !important;
 }
 
 div[data-testid="stModal"] > div[role="dialog"],
@@ -219,13 +297,14 @@ div[data-testid="stDialog"] > div[role="dialog"] {
     background-color: #FFFFFF !important;
     border: 1px solid #CBD5E1 !important;
     border-radius: 14px !important;
-    box-shadow: 0 25px 50px -12px rgba(0, 0, 0, 0.25), 0 0 0 1px rgba(0, 0, 0, 0.05) !important;
+    box-shadow: 0 25px 50px -12px rgba(15, 23, 42, 0.25), 0 0 0 1px rgba(15, 23, 42, 0.05) !important;
     padding: 1.5rem !important;
 }
 
 /* Input Fields Solid Clean Surface */
 div[data-baseweb="input"],
-div[data-baseweb="base-input"] {
+div[data-baseweb="base-input"],
+div[data-baseweb="select"] > div {
     background-color: #FFFFFF !important;
     border-radius: 8px !important;
 }
@@ -334,7 +413,7 @@ page_results = st.Page(
 )
 page_portfolio = st.Page(
     view_portfolio,
-    title="My Portfolio",
+    title="My portfolio",
     icon=":material/pie_chart:",
 )
 page_accounts = st.Page(

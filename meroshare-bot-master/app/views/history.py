@@ -37,16 +37,16 @@ def render_history_audit(history_mgr: HistoryManager) -> None:
         if st.button("Clear history", icon=":material/delete:", disabled=len(records) == 0, width="stretch"):
             clear_history_dialog(history_mgr)
     with c_export:
-        if records:
-            json_data = json.dumps(records, indent=2).encode("utf-8")
-            st.download_button(
-                "Export JSON",
-                data=json_data,
-                file_name="application_history.json",
-                mime="application/json",
-                icon=":material/download:",
-                width="stretch",
-            )
+        json_data = json.dumps(records, indent=2).encode("utf-8") if records else b"[]"
+        st.download_button(
+            "Export JSON",
+            data=json_data,
+            file_name="application_history.json",
+            mime="application/json",
+            icon=":material/download:",
+            disabled=len(records) == 0,
+            width="stretch",
+        )
 
     st.write("")
 
@@ -95,5 +95,4 @@ def render_history_audit(history_mgr: HistoryManager) -> None:
                         detail_df = pd.DataFrame(detail_rows)
                         st.dataframe(detail_df, width="stretch", hide_index=True)
     else:
-        with st.container(border=True):
-            st.info("No historical records matching the filter criteria.", icon=":material/info:")
+        st.info("No historical records matching the filter criteria.", icon=":material/info:")

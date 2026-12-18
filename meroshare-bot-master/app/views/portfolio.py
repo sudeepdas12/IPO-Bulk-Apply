@@ -21,7 +21,7 @@ logger = logging.getLogger(__name__)
 
 def render_portfolio(acc_mgr: AccountManager, api_client: Optional[MeroshareAPIClient] = None) -> None:
     """Render the consolidated multi-account Demat portfolio view."""
-    st.title("My Demat Portfolio")
+    st.title("My portfolio")
     st.caption("Consolidated stock holdings, kitta units, and market valuation across all registered Demat accounts.")
 
     if api_client is None:
@@ -30,10 +30,10 @@ def render_portfolio(acc_mgr: AccountManager, api_client: Optional[MeroshareAPIC
     accounts = acc_mgr.load_accounts()
     if not accounts:
         st.warning(
-            "No accounts found in your secure vault. Please add your Demat accounts in the Accounts tab first.",
+            "No accounts found in your secure vault. Please add your Demat accounts in the Accounts registry first.",
             icon=":material/account_circle:",
         )
-        if st.button("Go to Accounts Manager", icon=":material/group_add:", width="stretch"):
+        if st.button("Go to accounts registry", type="primary", icon=":material/group_add:", width="content"):
             st.session_state.nav_target = "Accounts"
             st.rerun()
         return
@@ -399,27 +399,27 @@ def _render_portfolio_summary_and_tables(data: Dict[str, Any]) -> None:
     m1, m2, m3, m4 = st.columns(4)
     with m1:
         st.metric(
-            label="Total Portfolio Valuation",
+            label="Total portfolio valuation",
             value=f"Rs. {total_valuation:,.2f}",
-            delta=None,
+            border=True,
         )
     with m2:
         st.metric(
-            label="Total Shares (Kitta)",
+            label="Total shares (Kitta)",
             value=f"{total_shares:,}",
-            delta=None,
+            border=True,
         )
     with m3:
         st.metric(
-            label="Unique Scrips Held",
+            label="Unique scrips held",
             value=f"{total_scrips}",
-            delta=None,
+            border=True,
         )
     with m4:
         st.metric(
-            label="Accounts Synced",
+            label="Accounts synced",
             value=f"{successful_accs}/{len(accounts)}",
-            delta=None,
+            border=True,
         )
 
     tab_consol, tab_accs = st.tabs(["Consolidated Holdings", "Per-Account Breakdown"])

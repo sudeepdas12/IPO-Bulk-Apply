@@ -51,11 +51,10 @@ def render_apply_workflow(
 
     accounts = acc_mgr.load_accounts()
     if not accounts:
-        with st.container(border=True):
-            st.warning("No Demat accounts registered. Please add accounts in the Accounts registry before applying.", icon=":material/warning:")
-            if st.button("Go to accounts registry", icon=":material/group:", width="content"):
-                st.session_state.nav_target = "Accounts"
-                st.rerun()
+        st.warning("No Demat accounts registered. Please add accounts in the Accounts registry before applying.", icon=":material/warning:")
+        if st.button("Go to accounts registry", type="primary", icon=":material/group:", width="content"):
+            st.session_state.nav_target = "Accounts"
+            st.rerun()
         return
 
     # Check for interrupted batch from previous crashed/closed run
@@ -300,7 +299,7 @@ def render_apply_workflow(
         btn_label = "Run dry-run preview" if is_dry_run else "Submit live application"
         btn_icon = ":material/visibility:" if is_dry_run else ":material/rocket_launch:"
 
-        if st.button(btn_label, icon=btn_icon, disabled=not can_submit, width="stretch"):
+        if st.button(btn_label, type="primary", icon=btn_icon, disabled=not can_submit, width="stretch"):
             _execute_application_run(
                 selected_accounts=selected_accounts,
                 target_company=selected_target,

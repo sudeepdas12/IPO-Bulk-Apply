@@ -429,6 +429,10 @@ def render_allotment_results(
                     status_label = "WAF Blocked"
                 elif "INVALID" in status_code or "Invalid BOID" in msg:
                     status_label = "Invalid BOID"
+                elif status_code == "ACCOUNT_EXPIRED":
+                    status_label = "Account Expired"
+                elif status_code == "PASSWORD_EXPIRED":
+                    status_label = "Password Expired"
                 elif status_code == "NOT_APPLIED":
                     status_label = "Not Applied"
                 elif status_code == "PENDING":

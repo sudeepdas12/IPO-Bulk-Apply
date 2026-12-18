@@ -363,6 +363,13 @@ def test_check_via_meroshare_received_kitta_and_pending():
     assert res_pend["kitta"] == 0
     assert res_pend["status"] == "PENDING"
 
+    # 4. Expired Meroshare account (must surface ACCOUNT_EXPIRED, not Pending/Not Allotted)
+    mock_api.login.return_value = (False, "Meroshare Account Expired: Account Expired. Please renew to continue.", None)
+    res_exp = checker.check_via_meroshare(mock_api, acc, 807, company_name="Him Parbat Hydropower")
+    assert res_exp["allotted"] is False
+    assert res_exp["status"] == "ACCOUNT_EXPIRED"
+    assert "iporesult.cdsc.com.np" in res_exp["message"]
+
 
 if __name__ == "__main__":
     print("Running component tests...")

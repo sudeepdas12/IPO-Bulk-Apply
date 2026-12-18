@@ -445,6 +445,17 @@ class IPOResultChecker:
                     "status": "IP_COOLDOWN",
                     "message": msg,
                 }
+            msg_lower = msg.lower()
+            if "expired" in msg_lower:
+                exp_status = "PASSWORD_EXPIRED" if "password" in msg_lower else "ACCOUNT_EXPIRED"
+                return {
+                    "name": name,
+                    "boid": boid,
+                    "allotted": False,
+                    "kitta": 0,
+                    "status": exp_status,
+                    "message": f"{msg} — Renew on Meroshare or check BOID {boid} on iporesult.cdsc.com.np.",
+                }
             return {
                 "name": name,
                 "boid": boid,
@@ -482,6 +493,16 @@ class IPOResultChecker:
         stage_name = str(status_info.get("stageName", "")).strip().upper()
         status_desc = str(status_info.get("statusDescription", "")).strip()
         remark = str(status_info.get("meroshareRemark") or status_info.get("reasonOrRemark") or "").strip()
+
+        if status_upper in ("ACCOUNT_EXPIRED", "PASSWORD_EXPIRED", "ROLE_NOT_AUTHORIZED"):
+            return {
+                "name": name,
+                "boid": boid,
+                "allotted": False,
+                "kitta": 0,
+                "status": status_upper,
+                "message": remark or "Meroshare account/password expired — renew on Meroshare or check BOID on iporesult.cdsc.com.np.",
+            }
 
         raw_received = status_info.get("receivedKitta")
         if raw_received is None:

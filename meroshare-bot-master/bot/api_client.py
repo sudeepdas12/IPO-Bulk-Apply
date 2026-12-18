@@ -341,14 +341,30 @@ class MeroshareAPIClient:
                     CooldownManager().record_cooldown("CDSC Firewall rejected login request (Temporary IP cooldown)")
                     return False, "CDSC Firewall rejected login request (Temporary IP cooldown)", None
 
-                # Meroshare returns token in header 'Authorization'
-                token = resp.headers.get("Authorization") or resp.headers.get("authorization")
-                if not token and resp.content:
+                # Meroshare returns HTTP 200 with restricted token when account/demat/password is expired
+                login_body: Dict[str, Any] = {}
+                if resp.content:
                     try:
-                        data = resp.json()
-                        token = data.get("Authorization") or data.get("token")
+                        parsed_body = resp.json()
+                        if isinstance(parsed_body, dict):
+                            login_body = parsed_body
                     except Exception:
                         pass
+
+                if login_body.get("accountExpired"):
+                    exp_msg = str(login_body.get("message") or "Account Expired. Please renew to continue.").strip()
+                    return False, f"Meroshare Account Expired: {exp_msg}", None
+                if login_body.get("dematExpired"):
+                    exp_msg = str(login_body.get("message") or "Demat Account Expired. Please renew to continue.").strip()
+                    return False, f"Demat Account Expired: {exp_msg}", None
+                if login_body.get("passwordExpired") or login_body.get("changePassword"):
+                    exp_msg = str(login_body.get("message") or "Password Expired. Please change password on Meroshare.").strip()
+                    return False, f"Meroshare Password Expired: {exp_msg}", None
+
+                # Meroshare returns token in header 'Authorization'
+                token = resp.headers.get("Authorization") or resp.headers.get("authorization")
+                if not token and login_body:
+                    token = login_body.get("Authorization") or login_body.get("token")
 
                 if token:
                     return True, "Login successful", str(token)
@@ -806,12 +822,22 @@ class MeroshareAPIClient:
                     parsed = d_resp.json()
                     if isinstance(parsed, dict):
                         d_json = parsed
+                elif d_resp.status_code == 401:
+                    return {
+                        "statusName": "ACCOUNT_EXPIRED",
+                        "meroshareRemark": "Meroshare returned 401 Role Not Authorized (Meroshare/Demat account or password may be expired). Renew account or check BOID on iporesult.cdsc.com.np.",
+                    }
                 elif self.is_waf_rejected(d_resp.status_code, d_resp.text):
                     b_status, b_text = self._browser_fetch("GET", detail_url, token=token)
                     if b_status == 200 and not self.is_waf_rejected(b_status, b_text):
                         parsed = json.loads(b_text)
                         if isinstance(parsed, dict):
                             d_json = parsed
+                    elif b_status == 401:
+                        return {
+                            "statusName": "ACCOUNT_EXPIRED",
+                            "meroshareRemark": "Meroshare returned 401 Role Not Authorized (Meroshare/Demat account or password may be expired). Renew account or check BOID on iporesult.cdsc.com.np.",
+                        }
                 if d_json is not None:
                     if status.get("companyName") and "companyName" not in d_json:
                         d_json["companyName"] = status["companyName"]

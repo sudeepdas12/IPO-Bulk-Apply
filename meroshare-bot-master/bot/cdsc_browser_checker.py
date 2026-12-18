@@ -138,6 +138,14 @@ class CDSCBrowserChecker:
                 context = browser.contexts[0]
                 page = context.pages[0] if context.pages else context.new_page()
 
+                # Check for WAF block before waiting on #companyShare
+                body_preview = (page.content() or "")[:1500].lower()
+                if "request rejected" in body_preview or "requested url was rejected" in body_preview:
+                    raise RuntimeError(
+                        "iporesult.cdsc.com.np blocked this browser with F5 WAF ('Request Rejected'). "
+                        "Switch to Meroshare Direct Portal for verified results."
+                    )
+
                 # Wait for main page to be interactive
                 page.wait_for_selector("#companyShare", timeout=15000)
 
@@ -146,42 +154,49 @@ class CDSCBrowserChecker:
                 time.sleep(0.4)
 
                 # Search and select company in ng-select input with typing support
-                clean_target = re.sub(r"[^\w\s]", "", company_name.lower())
+                clean_target = re.sub(r"\(.*?\)", "", company_name.lower())
+                clean_target = re.sub(r"[^\w\s]", "", clean_target).strip()
                 found_option = False
 
                 # Type company name into ng-select search input if present
                 search_input = page.locator("#companyShare input[type='text'], .ng-select-container input[type='text']")
                 if search_input.count() > 0:
                     try:
-                        search_input.first.fill(company_name[:15])
+                        search_input.first.fill(clean_target[:15])
                         time.sleep(0.4)
                     except Exception:
                         pass
 
                 # Read all filtered options
                 options = page.locator(".ng-dropdown-panel .ng-option").all()
+                option_texts: List[str] = []
                 for opt in options:
                     opt_text = opt.inner_text().strip()
-                    clean_opt = re.sub(r"[^\w\s]", "", opt_text.lower())
-                    if clean_target in clean_opt or clean_opt in clean_target:
+                    option_texts.append(opt_text)
+                    clean_opt = re.sub(r"\(.*?\)", "", opt_text.lower())
+                    clean_opt = re.sub(r"[^\w\s]", "", clean_opt).strip()
+                    if clean_target and clean_opt and (clean_target in clean_opt or clean_opt in clean_target):
                         opt.click()
                         found_option = True
                         break
 
                 if not found_option:
-                    # Fallback: check all options or pick first only if matching keyword exists
+                    # Match meaningful company tokens (never silently pick unrelated company)
+                    stopwords = {"limited", "ltd", "company", "hydropower", "energy", "bank", "development"}
+                    words = [w for w in clean_target.split() if len(w) > 3 and w not in stopwords]
                     for opt in options:
                         opt_text = opt.inner_text().strip()
-                        # Match word-by-word
-                        words = [w for w in clean_target.split() if len(w) > 3]
-                        if words and any(w in opt_text.lower() for w in words):
+                        if words and all(w in opt_text.lower() for w in words):
                             opt.click()
                             found_option = True
                             break
 
-                if not found_option and options:
-                    # If still not found, select first option
-                    options[0].click()
+                if not found_option:
+                    avail = ", ".join(option_texts[:5]) or "None"
+                    raise RuntimeError(
+                        f"Company '{company_name}' not found on iporesult.cdsc.com.np (result may not be published yet). "
+                        f"Top listed: {avail}"
+                    )
 
                 time.sleep(0.3)
 
@@ -211,7 +226,10 @@ class CDSCBrowserChecker:
                     # Fill BOID
                     page.fill("#boid", clean_boid)
 
-                    # Solve Captcha with retry (up to 3 attempts)
+                    # Solve Captcha with retry (up to 3 attempts), capturing the exact network response
+                    # to avoid reading stale DOM alerts from the previous BOID.
+                    from bot.ipo_result_checker import parse_cdsc_result_message
+
                     checked = False
                     for _attempt in range(3):
                         captcha_img = page.wait_for_selector("img[src^='data:image/png']", timeout=5000)
@@ -222,20 +240,47 @@ class CDSCBrowserChecker:
                             page.fill("#userCaptcha", code)
                             time.sleep(0.2)
 
-                        # Submit
-                        page.click("button[type='submit']")
-                        time.sleep(1.2)
+                        resp_json: Optional[Dict[str, Any]] = None
+                        try:
+                            with page.expect_response(lambda r: "/result/check" in r.url, timeout=10000) as resp_info:
+                                page.click("button[type='submit']")
+                            api_resp = resp_info.value
+                            if api_resp.status == 200:
+                                parsed = api_resp.json()
+                                if isinstance(parsed, dict):
+                                    resp_json = parsed
+                        except Exception:
+                            time.sleep(1.0)
 
-                        # Check result text
+                        if resp_json is not None:
+                            api_msg = str(resp_json.get("message", "")).strip()
+                            api_success = bool(resp_json.get("success", False))
+                            if "invalid captcha" in api_msg.lower() or "captcha" in api_msg.lower():
+                                try:
+                                    page.click("button.btn i.fa-sync, button.btn i.fa-redo, button.btn:has-text('Refresh')")
+                                    time.sleep(0.5)
+                                except Exception:
+                                    pass
+                                continue
+
+                            allotted, kitta, status = parse_cdsc_result_message(api_msg, success_flag=api_success)
+                            results.append({
+                                "boid": clean_boid,
+                                "allotted": allotted,
+                                "kitta": kitta,
+                                "status": status,
+                                "message": api_msg or ("Allotted" if allotted else "Not Allotted"),
+                            })
+                            checked = True
+                            break
+
+                        # Fallback DOM read only if network JSON was not intercepted
                         alerts = page.evaluate("""() => {
                             const els = document.querySelectorAll('.alert, p.text-success, p.text-danger, .result');
                             return Array.from(els).map(e => (e.innerText || '').trim()).filter(Boolean);
                         }""")
-
                         alert_str = " ".join(alerts)
-
                         if "invalid captcha" in alert_str.lower() or "captcha not matched" in alert_str.lower():
-                            # Click captcha refresh button if available
                             try:
                                 page.click("button.btn i.fa-sync, button.btn i.fa-redo, button.btn:has-text('Refresh')")
                                 time.sleep(0.5)
@@ -243,33 +288,16 @@ class CDSCBrowserChecker:
                                 pass
                             continue
 
-                        # Parse allotment outcome
-                        kitta = 0
-                        allotted = False
-                        status = "NOT_ALLOTTED"
+                        if not alert_str:
+                            continue
 
-                        kitta_match = re.search(r"allotted\s*([0-9]+)\s*(units|shares|kitta)", alert_str, re.I)
-                        if kitta_match:
-                            kitta = int(kitta_match.group(1))
-                            allotted = True
-                            status = "ALLOTTED"
-                        elif "congratulation" in alert_str.lower() or ("allotted" in alert_str.lower() and "not allotted" not in alert_str.lower()):
-                            allotted = True
-                            kitta = 10
-                            status = "ALLOTTED"
-                        elif "sorry" in alert_str.lower() or "not allotted" in alert_str.lower():
-                            status = "NOT_ALLOTTED"
-                        elif "invalid boid" in alert_str.lower():
-                            status = "INVALID_BOID"
-                        else:
-                            status = "NOT_ALLOTTED"
-
+                        allotted, kitta, status = parse_cdsc_result_message(alert_str, success_flag=False)
                         results.append({
                             "boid": clean_boid,
                             "allotted": allotted,
                             "kitta": kitta,
                             "status": status,
-                            "message": alert_str or ("Allotted" if allotted else "Not Allotted"),
+                            "message": alert_str,
                         })
                         checked = True
                         break

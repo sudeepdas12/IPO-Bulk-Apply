@@ -713,8 +713,58 @@ class MeroshareAPIClient:
             password=pwd,
         )
 
+    @staticmethod
+    def _matches_company_query(item: Dict[str, Any], company_name: str) -> bool:
+        """Match a Meroshare issue/application record against a company name or scrip query."""
+        if not company_name or not company_name.strip():
+            return False
+        query = re.sub(r"\s+", " ", company_name.lower()).strip()
+        clean_query = re.sub(r"\(.*?\)", "", query).strip()
+        cname = re.sub(r"\s+", " ", str(item.get("companyName", "")).lower()).strip()
+        clean_cname = re.sub(r"\(.*?\)", "", cname).strip()
+        scrip = str(item.get("scrip", "")).lower().strip()
+        if not cname and not scrip:
+            return False
+        if query == scrip or (scrip and re.search(rf"\b{re.escape(scrip)}\b", query)):
+            return True
+        if query in cname or cname in query:
+            return True
+        if clean_query and clean_cname and (clean_query in clean_cname or clean_cname in clean_query):
+            return True
+        return False
+
+    def get_applied_issues(self, token: str, size: int = 100) -> List[Dict[str, Any]]:
+        """Fetch the user's applied IPO/FPO/Right Share records via /applicantForm/active/search/."""
+        search_url = f"{BASE_URL}/meroShare/applicantForm/active/search/"
+        search_payload = {
+            "filterFieldParams": [
+                {"key": "companyShare.companyIssue.companyISIN.script", "alias": "Scrip"},
+                {"key": "companyShare.companyIssue.companyISIN.company.name", "alias": "Company Name"},
+            ],
+            "page": 1,
+            "size": size,
+            "searchRoleViewConstants": "VIEW_APPLICANT_FORM_COMPLETE",
+            "filterDateParams": [],
+        }
+        headers = {"Authorization": token}
+        try:
+            resp = self._request_with_retry("POST", search_url, headers=headers, json_payload=search_payload, timeout=30)
+            if resp.status_code == 200 and not self.is_waf_rejected(resp.status_code, resp.text):
+                data = resp.json()
+                obj = data.get("object", []) if isinstance(data, dict) else (data if isinstance(data, list) else [])
+                return obj if isinstance(obj, list) else []
+            if self.is_waf_rejected(resp.status_code, resp.text):
+                b_status, b_text = self._browser_fetch("POST", search_url, token=token, json_payload=search_payload)
+                if b_status == 200 and not self.is_waf_rejected(b_status, b_text):
+                    sdata = json.loads(b_text)
+                    obj = sdata.get("object", []) if isinstance(sdata, dict) else []
+                    return obj if isinstance(obj, list) else []
+        except Exception as exc:
+            logger.warning("Could not fetch applied issues list: %s", exc)
+        return []
+
     def check_application_status(
-        self, token: str, company_share_id: int, demat: str = ""
+        self, token: str, company_share_id: int, demat: str = "", company_name: str = ""
     ) -> Optional[Dict[str, Any]]:
         """Check if user has already applied or get application/eligibility status."""
         url = f"{BASE_URL}/meroShare/applicantForm/active/{company_share_id}"
@@ -725,24 +775,13 @@ class MeroshareAPIClient:
                 data = resp.json()
                 return data if isinstance(data, dict) else None
             if self.is_waf_rejected(resp.status_code, resp.text):
-                # Check active/search/ via browser fetch to find applied forms for this companyShareId
-                search_url = f"{BASE_URL}/meroShare/applicantForm/active/search/"
-                search_payload = {
-                    "filterFieldParams": [
-                        {"key": "companyShare.companyIssue.companyISIN.script", "alias": "Scrip"},
-                        {"key": "companyShare.companyIssue.companyISIN.company.name", "alias": "Company Name"},
-                    ],
-                    "page": 1,
-                    "size": 50,
-                    "searchRoleViewConstants": "VIEW_APPLICANT_FORM_COMPLETE",
-                    "filterDateParams": [],
-                }
-                b_status, b_text = self._browser_fetch("POST", search_url, token=token, json_payload=search_payload)
-                if b_status == 200 and not self.is_waf_rejected(b_status, b_text):
-                    sdata = json.loads(b_text)
-                    items = sdata.get("object", []) if isinstance(sdata, dict) else []
+                items = self.get_applied_issues(token, size=100)
+                for item in items:
+                    if int(item.get("companyShareId", 0)) == int(company_share_id):
+                        return item
+                if company_name:
                     for item in items:
-                        if int(item.get("companyShareId", 0)) == int(company_share_id):
+                        if self._matches_company_query(item, company_name):
                             return item
                 if demat:
                     can_apply, reason = self.check_customer_can_apply(token, company_share_id, demat)
@@ -752,24 +791,33 @@ class MeroshareAPIClient:
             logger.warning("Could not check application status for company %s: %s", company_share_id, exc)
         return None
 
-    def get_application_report(self, token: str, company_share_id: int) -> Optional[Dict[str, Any]]:
+    def get_application_report(
+        self, token: str, company_share_id: int, company_name: str = ""
+    ) -> Optional[Dict[str, Any]]:
         """Get official application report and allotment status across applied issues."""
-        status = self.check_application_status(token, company_share_id)
+        status = self.check_application_status(token, company_share_id, company_name=company_name)
         if status and status.get("applicantFormId"):
             # Fetch detail report if we have applicantFormId
             detail_url = f"{BASE_URL}/meroShare/applicantForm/report/detail/{status['applicantFormId']}"
             try:
                 d_resp = self._request_with_retry("GET", detail_url, headers={"Authorization": token})
+                d_json: Optional[Dict[str, Any]] = None
                 if d_resp.status_code == 200 and not self.is_waf_rejected(d_resp.status_code, d_resp.text):
-                    d_json = d_resp.json()
-                    if isinstance(d_json, dict):
-                        return d_json
+                    parsed = d_resp.json()
+                    if isinstance(parsed, dict):
+                        d_json = parsed
                 elif self.is_waf_rejected(d_resp.status_code, d_resp.text):
                     b_status, b_text = self._browser_fetch("GET", detail_url, token=token)
                     if b_status == 200 and not self.is_waf_rejected(b_status, b_text):
-                        d_json = json.loads(b_text)
-                        if isinstance(d_json, dict):
-                            return d_json
+                        parsed = json.loads(b_text)
+                        if isinstance(parsed, dict):
+                            d_json = parsed
+                if d_json is not None:
+                    if status.get("companyName") and "companyName" not in d_json:
+                        d_json["companyName"] = status["companyName"]
+                    if status.get("scrip") and "scrip" not in d_json:
+                        d_json["scrip"] = status["scrip"]
+                    return d_json
             except Exception:
                 pass
             return status
@@ -786,6 +834,10 @@ class MeroshareAPIClient:
                 for item in items:
                     if int(item.get("companyShareId", 0)) == int(company_share_id):
                         return item
+                if company_name:
+                    for item in items:
+                        if self._matches_company_query(item, company_name):
+                            return item
         except Exception as exc:
             logger.warning("Could not query application report for company %s: %s", company_share_id, exc)
         return None

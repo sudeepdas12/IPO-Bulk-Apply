@@ -300,6 +300,70 @@ def test_bulk_add_accounts_single_atomic_write():
             vault_path.unlink()
 
 
+def test_parse_cdsc_result_message_variants():
+    from bot.ipo_result_checker import parse_cdsc_result_message
+
+    assert parse_cdsc_result_message("Congratulation Alloted !!! Alloted quantity : 10", True) == (True, 10, "ALLOTTED")
+    assert parse_cdsc_result_message("Congratulations! You have been allotted 20 units.", True) == (True, 20, "ALLOTTED")
+    assert parse_cdsc_result_message("Sorry, not alloted for the entered BOID.", False) == (False, 0, "NOT_ALLOTTED")
+    assert parse_cdsc_result_message("Not Allotted", False) == (False, 0, "NOT_ALLOTTED")
+    assert parse_cdsc_result_message("Invalid BOID entered", False) == (False, 0, "INVALID_BOID")
+    assert parse_cdsc_result_message("", False) == (False, 0, "FAILED")
+
+
+def test_check_via_meroshare_received_kitta_and_pending():
+    from unittest.mock import MagicMock
+
+    from bot.ipo_result_checker import IPOResultChecker
+
+    checker = IPOResultChecker()
+    acc = {"name": "Test User", "capital_id": "13016500", "username": "00540294", "password": "pwd"}
+
+    # 1. Allotted (receivedKitta=10, statusName='Alloted')
+    mock_api = MagicMock()
+    mock_api.login.return_value = (True, "Login successful", "tok")
+    mock_api.get_application_report.return_value = {
+        "companyShareId": 794,
+        "appliedKitta": 10,
+        "receivedKitta": 10,
+        "stageName": "SHARED_RESULT_UPLOADED",
+        "statusName": "Alloted",
+        "statusDescription": "TRANSACTION SUCCESS",
+    }
+    res_allot = checker.check_via_meroshare(mock_api, acc, 794, company_name="Beni Hydropower")
+    assert res_allot["allotted"] is True
+    assert res_allot["kitta"] == 10
+    assert res_allot["status"] == "ALLOTTED"
+
+    # 2. Not Allotted (receivedKitta=0, statusName='Not Alloted')
+    mock_api.get_application_report.return_value = {
+        "companyShareId": 791,
+        "appliedKitta": 10,
+        "receivedKitta": 0,
+        "stageName": "SHARED_RESULT_UPLOADED",
+        "statusName": "Not Alloted",
+        "statusDescription": "TRANSACTION SUCCESS",
+    }
+    res_not = checker.check_via_meroshare(mock_api, acc, 791, company_name="Sarvottam Paints")
+    assert res_not["allotted"] is False
+    assert res_not["kitta"] == 0
+    assert res_not["status"] == "NOT_ALLOTTED"
+
+    # 3. Pending (receivedKitta=None, statusName='Verified', stageName='ALLOTMENT_DUMPED')
+    mock_api.get_application_report.return_value = {
+        "companyShareId": 807,
+        "appliedKitta": 10,
+        "receivedKitta": None,
+        "stageName": "ALLOTMENT_DUMPED",
+        "statusName": "Verified",
+        "statusDescription": "BLOCKED",
+    }
+    res_pend = checker.check_via_meroshare(mock_api, acc, 807, company_name="Him Parbat Hydropower")
+    assert res_pend["allotted"] is False
+    assert res_pend["kitta"] == 0
+    assert res_pend["status"] == "PENDING"
+
+
 if __name__ == "__main__":
     print("Running component tests...")
     test_account_validation()

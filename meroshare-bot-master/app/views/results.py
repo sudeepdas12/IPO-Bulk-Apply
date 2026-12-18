@@ -87,16 +87,35 @@ def render_allotment_results(
                 st.session_state.switch_to_browser = True
                 st.rerun()
 
-    # 1. Company Selection
-    if not st.session_state.get("result_companies"):
-        with st.spinner("Loading allotment companies from CDSC..."):
-            ok, msg, comps = result_checker.get_company_list()
-            if comps:
-                st.session_state.result_companies = comps
-                st.session_state.result_companies_msg = msg
-
-    companies: List[Dict[str, Any]] = st.session_state.get("result_companies", [])
-    comp_msg = st.session_state.get("result_companies_msg", "")
+    # 1. Company Selection (use real Meroshare companyShareIds when in Meroshare Direct mode)
+    direct_client_for_list = api_client or MeroshareAPIClient()
+    if is_meroshare_mode:
+        if not st.session_state.get("meroshare_result_companies"):
+            with st.spinner("Loading your applied companies directly from Meroshare..."):
+                ok_m, msg_m, m_comps = result_checker.get_meroshare_companies(direct_client_for_list, accounts)
+                if ok_m and m_comps:
+                    st.session_state.meroshare_result_companies = m_comps
+                    st.session_state.meroshare_result_companies_msg = msg_m
+        companies = st.session_state.get("meroshare_result_companies") or []
+        comp_msg = st.session_state.get("meroshare_result_companies_msg", "")
+        if not companies:
+            if not st.session_state.get("result_companies"):
+                with st.spinner("Loading allotment companies from CDSC..."):
+                    ok, msg, comps = result_checker.get_company_list()
+                    if comps:
+                        st.session_state.result_companies = comps
+                        st.session_state.result_companies_msg = msg
+            companies = st.session_state.get("result_companies", [])
+            comp_msg = st.session_state.get("result_companies_msg", "")
+    else:
+        if not st.session_state.get("result_companies"):
+            with st.spinner("Loading allotment companies from CDSC..."):
+                ok, msg, comps = result_checker.get_company_list()
+                if comps:
+                    st.session_state.result_companies = comps
+                    st.session_state.result_companies_msg = msg
+        companies = st.session_state.get("result_companies", [])
+        comp_msg = st.session_state.get("result_companies_msg", "")
 
     with st.container(border=True):
         st.markdown("### Step 1: Select allotment issue")
@@ -140,10 +159,16 @@ def render_allotment_results(
             with c_refresh:
                 if st.button("Refresh list", icon=":material/refresh:", width="stretch"):
                     with st.spinner("Refreshing company list..."):
-                        ok, msg, comps = result_checker.get_company_list(force_refresh=True)
-                        if comps:
-                            st.session_state.result_companies = comps
-                            st.session_state.result_companies_msg = msg
+                        if is_meroshare_mode:
+                            ok_m, msg_m, m_comps = result_checker.get_meroshare_companies(direct_client_for_list, accounts)
+                            if ok_m and m_comps:
+                                st.session_state.meroshare_result_companies = m_comps
+                                st.session_state.meroshare_result_companies_msg = msg_m
+                        else:
+                            ok, msg, comps = result_checker.get_company_list(force_refresh=True)
+                            if comps:
+                                st.session_state.result_companies = comps
+                                st.session_state.result_companies_msg = msg
                     st.rerun()
         else:
             c_id, c_name = st.columns([1.5, 3.5], vertical_alignment="bottom")
@@ -278,70 +303,93 @@ def render_allotment_results(
                     "raw_account": acc,
                 })
         else:
-            for idx, acc in enumerate(selected_accounts, start=1):
-                name = acc["name"]
-                boid = acc["boid"]
-                prog_pct = int(((idx - 1) / total_accs) * 100)
-                prog_bar.progress(prog_pct, text=f"Querying {name} ({idx}/{total_accs})...")
+            session_ctx = direct_client.browser_session() if is_meroshare_mode else None
+            if session_ctx is not None:
+                session_ctx.__enter__()
+            try:
+                for idx, acc in enumerate(selected_accounts, start=1):
+                    name = acc["name"]
+                    boid = acc["boid"]
+                    prog_pct = int(((idx - 1) / total_accs) * 100)
+                    prog_bar.progress(prog_pct, text=f"Querying {name} ({idx}/{total_accs})...")
 
-                if selected_comp_id is None:
-                    continue
+                    if selected_comp_id is None:
+                        continue
 
-                if is_meroshare_mode:
-                    res_info = result_checker.check_via_meroshare(direct_client, acc, int(selected_comp_id))
-                else:
-                    res_info = result_checker.check_boid(int(selected_comp_id), boid)
+                    if is_meroshare_mode:
+                        res_info = result_checker.check_via_meroshare(
+                            direct_client,
+                            acc,
+                            int(selected_comp_id),
+                            company_name=selected_comp_name,
+                        )
+                    else:
+                        res_info = result_checker.check_boid(int(selected_comp_id), boid)
 
-                allotted = bool(res_info.get("allotted", False))
-                kitta = int(res_info.get("kitta", 0))
-                msg = str(res_info.get("message", ""))
-                status_code = str(res_info.get("status", ""))
+                    allotted = bool(res_info.get("allotted", False))
+                    kitta = int(res_info.get("kitta", 0))
+                    msg = str(res_info.get("message", ""))
+                    status_code = str(res_info.get("status", ""))
 
-                is_cooldown_hit = is_ip_cooldown_signal(status_code, msg)
+                    is_cooldown_hit = is_ip_cooldown_signal(status_code, msg)
 
-                # Canonical UI status
-                if allotted:
-                    status_label = "Allotted"
-                elif is_cooldown_hit:
-                    status_label = "IP Cooldown"
-                elif status_code == "WAF_BLOCKED" or "WAF" in msg:
-                    status_label = "WAF Blocked"
-                elif "INVALID" in status_code or "Invalid BOID" in msg:
-                    status_label = "Invalid BOID"
-                elif status_code == "NOT_APPLIED":
-                    status_label = "Not Applied"
-                elif "not allotted" in msg.lower() or "sorry" in msg.lower() or status_code == "NOT_ALLOTTED":
-                    status_label = "Not Allotted"
-                else:
-                    status_label = status_code.replace("_", " ").title() or "Checked"
+                    # Canonical UI status
+                    if allotted:
+                        status_label = "Allotted"
+                    elif is_cooldown_hit:
+                        status_label = "IP Cooldown"
+                    elif status_code == "WAF_BLOCKED" or "WAF" in msg:
+                        status_label = "WAF Blocked"
+                    elif "INVALID" in status_code or "Invalid BOID" in msg:
+                        status_label = "Invalid BOID"
+                    elif status_code == "NOT_APPLIED":
+                        status_label = "Not Applied"
+                    elif status_code == "PENDING":
+                        status_label = "Pending"
+                    elif (
+                        "not allotted" in msg.lower()
+                        or "not alloted" in msg.lower()
+                        or "sorry" in msg.lower()
+                        or status_code == "NOT_ALLOTTED"
+                    ):
+                        status_label = "Not Allotted"
+                    else:
+                        status_label = status_code.replace("_", " ").title() or "Checked"
 
-                results_list.append({
-                    "Applicant": name,
-                    "BOID": boid,
-                    "Status": status_label,
-                    "Allotted Kitta": kitta if allotted else 0,
-                    "Message": msg,
-                    "raw_account": acc,
-                })
+                    results_list.append({
+                        "Applicant": name,
+                        "BOID": boid,
+                        "Status": status_label,
+                        "Allotted Kitta": kitta if allotted else 0,
+                        "Message": msg,
+                        "raw_account": acc,
+                    })
 
-                # Circuit breaker on first IP cooldown response
-                if is_meroshare_mode and is_cooldown_hit:
-                    cooldown_mgr.record_cooldown(reason=msg, duration_minutes=15)
-                    for rem_idx in range(idx + 1, total_accs + 1):
-                        rem_acc = selected_accounts[rem_idx - 1]
-                        rem_name = rem_acc["name"]
-                        rem_boid = rem_acc["boid"]
-                        results_list.append({
-                            "Applicant": rem_name,
-                            "BOID": rem_boid,
-                            "Status": "Deferred (Cooldown)",
-                            "Allotted Kitta": 0,
-                            "Message": "CDSC temporarily blocked this IP. Remaining accounts were not attempted.",
-                            "raw_account": rem_acc,
-                        })
-                    break
+                    # Circuit breaker on first IP cooldown response
+                    if is_meroshare_mode and is_cooldown_hit:
+                        cooldown_mgr.record_cooldown(reason=msg, duration_minutes=15)
+                        for rem_idx in range(idx + 1, total_accs + 1):
+                            rem_acc = selected_accounts[rem_idx - 1]
+                            rem_name = rem_acc["name"]
+                            rem_boid = rem_acc["boid"]
+                            results_list.append({
+                                "Applicant": rem_name,
+                                "BOID": rem_boid,
+                                "Status": "Deferred (Cooldown)",
+                                "Allotted Kitta": 0,
+                                "Message": "CDSC temporarily blocked this IP. Remaining accounts were not attempted.",
+                                "raw_account": rem_acc,
+                            })
+                        break
 
-                time.sleep(3.0)
+                    if idx < total_accs:
+                        time.sleep(0.8 if is_meroshare_mode else 1.5)
+            finally:
+                if session_ctx is not None:
+                    try:
+                        session_ctx.__exit__(None, None, None)
+                    except Exception:
+                        pass
 
         prog_bar.progress(100, text="Verification complete.")
         st.session_state.last_check_results = results_list
@@ -443,6 +491,8 @@ def render_allotment_results(
                 status_icon = "🟢 Allotted"
             elif status == "Not Allotted":
                 status_icon = "⚪ Not Allotted"
+            elif status == "Pending":
+                status_icon = "🕒 Pending"
             elif status == "WAF Blocked":
                 status_icon = "🟡 WAF Blocked"
             elif status == "Invalid BOID":
@@ -488,9 +538,18 @@ def render_allotment_results(
         with c_retry:
             if blocked_count > 0:
                 if st.button("Retry failed / blocked accounts", icon=":material/replay:", width="stretch"):
-                    st.session_state.retry_failed_accounts_indices = [
-                        i for i, r in enumerate(check_results)
-                        if r["Status"] not in ("Allotted", "Not Allotted")
-                    ]
+                    failed_boids = {
+                        str(r.get("BOID", "")).strip()
+                        for r in check_results
+                        if r["Status"] not in ("Allotted", "Not Allotted", "Not Applied", "Pending")
+                    }
+                    retry_target_indices: List[int] = []
+                    for orig_i, orig_acc in enumerate(accounts):
+                        o_cap = str(orig_acc.get("capital_id") or orig_acc.get("capitalid") or orig_acc.get("CapitalID") or "").strip()
+                        o_usr = str(orig_acc.get("username") or orig_acc.get("Username") or "").strip()
+                        o_boid = str(orig_acc.get("boid", "")).strip() or (f"{o_cap}{o_usr.zfill(8) if o_usr.isdigit() else o_usr}" if o_cap and o_usr else "")
+                        if o_boid in failed_boids:
+                            retry_target_indices.append(orig_i)
+                    st.session_state.retry_failed_accounts_indices = retry_target_indices
                     st.session_state.trigger_auto_check = True
                     st.rerun()

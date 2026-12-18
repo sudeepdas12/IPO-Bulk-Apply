@@ -55,6 +55,50 @@ FALLBACK_COMPANIES: List[Dict[str, Any]] = [
 ]
 
 
+def parse_cdsc_result_message(msg: str, success_flag: bool = False) -> Tuple[bool, int, str]:
+    """
+    Accurately parse CDSC iporesult.cdsc.com.np messages (handles both 'Alloted' and 'Allotted'
+    spellings as well as 'Alloted quantity : 10' and 'allotted 10 units' formats).
+    Returns: (allotted: bool, kitta: int, status: str)
+    """
+    text = (msg or "").strip()
+    lower = text.lower()
+
+    if "invalid boid" in lower:
+        return False, 0, "INVALID_BOID"
+
+    is_explicit_not_allotted = (
+        "not alloted" in lower
+        or "not allotted" in lower
+        or "sorry" in lower
+        or "no record" in lower
+    )
+    if is_explicit_not_allotted:
+        return False, 0, "NOT_ALLOTTED"
+
+    # Match "Alloted quantity : 10", "allotted 10 units/shares/kitta", "quantity: 10"
+    kitta = 0
+    qty_match = re.search(
+        r"(?:allot(?:ted|ed)\s+quantity\s*[:\-]?\s*([0-9]+)|allot(?:ted|ed)\s*[:\-]?\s*([0-9]+)\s*(?:units?|shares?|kitta)?|quantity\s*[:\-]\s*([0-9]+))",
+        text,
+        re.IGNORECASE,
+    )
+    if qty_match:
+        kitta = int(next(g for g in qty_match.groups() if g is not None))
+
+    is_allotted = bool(
+        kitta > 0
+        or (success_flag and not is_explicit_not_allotted)
+        or "congratulation" in lower
+        or ("alloted" in lower and not is_explicit_not_allotted)
+        or ("allotted" in lower and not is_explicit_not_allotted)
+    )
+    if is_allotted:
+        return True, kitta or 10, "ALLOTTED"
+
+    return False, 0, "FAILED"
+
+
 class IPOResultChecker:
     """Advanced bulk IPO allotment checker for CDSC Nepal (iporesult.cdsc.com.np)."""
 
@@ -221,24 +265,14 @@ class IPOResultChecker:
                     data = resp.json()
                     success = bool(data.get("success", False))
                     msg = str(data.get("message", "")).strip()
-
-                    # Extract kitta from message e.g. "allotted 10 units"
-                    kitta = 0
-                    kitta_match = re.search(r"allotted\s*([0-9]+)\s*(units|shares|kitta)", msg, re.I)
-                    if kitta_match:
-                        kitta = int(kitta_match.group(1))
-                    elif success and ("congratulation" in msg.lower() or "allotted" in msg.lower()):
-                        kitta = 10
-
-                    allotted = bool(success or kitta > 0 or ("allotted" in msg.lower() and "not allotted" not in msg.lower()))
-                    status = "ALLOTTED" if allotted else ("NOT_ALLOTTED" if "not allotted" in msg.lower() or "sorry" in msg.lower() else "FAILED")
+                    allotted, kitta, status = parse_cdsc_result_message(msg, success_flag=success)
 
                     return {
                         "boid": clean_boid,
                         "allotted": allotted,
                         "kitta": kitta,
                         "status": status,
-                        "message": msg or ("Allotted" if allotted else "Not Allotted"),
+                        "message": msg or ("Allotted" if allotted else ("Not Allotted" if status == "NOT_ALLOTTED" else "Unrecognized server response")),
                         "raw": data,
                     }
                 except Exception:
@@ -325,15 +359,63 @@ class IPOResultChecker:
             "details": details_list,
         }
 
+    def get_meroshare_companies(
+        self,
+        api_client: Any,
+        accounts: List[Dict[str, Any]],
+    ) -> Tuple[bool, str, List[Dict[str, Any]]]:
+        """Fetch real companyShareIds from Meroshare application history using the first valid account."""
+        if not api_client or not accounts:
+            return False, "No accounts available to fetch Meroshare application list", []
+
+        for acc in accounts[:3]:
+            cap = str(acc.get("capital_id", "") or acc.get("capitalid", "")).strip()
+            usr = str(acc.get("username", "")).strip()
+            pwd = str(acc.get("password", "")).strip()
+            if not (cap and usr and pwd):
+                continue
+            ok, _msg, token = api_client.login(cap, usr, pwd)
+            if not ok or not token:
+                continue
+            if hasattr(api_client, "get_applied_issues"):
+                with api_client.browser_session():
+                    applied = api_client.get_applied_issues(token, size=50)
+                if applied:
+                    seen_ids: set[int] = set()
+                    companies: List[Dict[str, Any]] = []
+                    for item in applied:
+                        cid = item.get("companyShareId")
+                        if cid is None:
+                            continue
+                        cid_int = int(cid)
+                        if cid_int in seen_ids:
+                            continue
+                        seen_ids.add(cid_int)
+                        cname = str(item.get("companyName", "Unknown")).strip()
+                        scrip = str(item.get("scrip", "")).strip()
+                        label = f"{cname} ({scrip})" if scrip and scrip.lower() not in cname.lower() else cname
+                        companies.append({
+                            "id": cid_int,
+                            "name": label,
+                            "company_name": cname,
+                            "scrip": scrip,
+                            "source": "meroshare",
+                        })
+                    if companies:
+                        return True, f"Loaded {len(companies)} applied companies directly from Meroshare", companies
+        return False, "Could not fetch applied companies from Meroshare", []
+
     def check_via_meroshare(
         self,
         api_client: Any,
         account: Dict[str, Any],
         company_share_id: int,
+        company_name: str = "",
     ) -> Dict[str, Any]:
         """
-        Alternative: Check allotment status directly through logged-in Meroshare session.
-        Bypasses CDSC Result WAF completely by querying webbackend.cdsc.com.np directly!
+        Check allotment status directly through logged-in Meroshare session.
+        Uses /api/meroShare/applicantForm/active/search/ and /report/detail/{applicantFormId}
+        with accurate receivedKitta, statusName ('Alloted'/'Not Alloted'/'Verified'), and stageName parsing.
         """
         cap = str(account.get("capital_id", "") or account.get("capitalid", "")).strip()
         usr = str(account.get("username", "")).strip()
@@ -376,12 +458,18 @@ class IPOResultChecker:
                 "message": f"Meroshare login failed: {msg}",
             }
 
-        # Check report or active form
+        # Check report or active form (matching by companyShareId OR company_name)
         status_info = None
         if hasattr(api_client, "get_application_report"):
-            status_info = api_client.get_application_report(token, company_share_id)
+            try:
+                status_info = api_client.get_application_report(token, company_share_id, company_name=company_name)
+            except TypeError:
+                status_info = api_client.get_application_report(token, company_share_id)
         if not status_info:
-            status_info = api_client.check_application_status(token, company_share_id)
+            try:
+                status_info = api_client.check_application_status(token, company_share_id, company_name=company_name)
+            except TypeError:
+                status_info = api_client.check_application_status(token, company_share_id)
 
         if not status_info:
             return {
@@ -393,22 +481,93 @@ class IPOResultChecker:
                 "message": "No application record found for this company in Demat account",
             }
 
-        status_name = str(status_info.get("statusName", "")).upper()
-        status_desc = str(status_info.get("statusDescription", ""))
-        allotted_kitta = int(status_info.get("allottedKitta") or status_info.get("allotedKitta") or 0)
-        applied_kitta = int(status_info.get("appliedKitta") or 0)
+        status_name = str(status_info.get("statusName", "")).strip()
+        status_upper = status_name.upper()
+        stage_name = str(status_info.get("stageName", "")).strip().upper()
+        status_desc = str(status_info.get("statusDescription", "")).strip()
+        remark = str(status_info.get("meroshareRemark") or status_info.get("reasonOrRemark") or "").strip()
 
-        allotted = "ALLOT" in status_name and "NOT" not in status_name
-        if allotted and allotted_kitta == 0:
-            allotted_kitta = applied_kitta or 10
+        raw_received = status_info.get("receivedKitta")
+        if raw_received is None:
+            raw_received = status_info.get("allottedKitta")
+        if raw_received is None:
+            raw_received = status_info.get("allotedKitta")
 
-        status_label = "ALLOTTED" if allotted else ("NOT_ALLOTTED" if "NOT ALLOT" in status_name else status_name)
+        received_int: Optional[int] = None
+        if raw_received is not None and str(raw_received).strip() != "":
+            try:
+                received_int = int(float(raw_received))
+            except (ValueError, TypeError):
+                received_int = None
+
+        applied_kitta = int(float(status_info.get("appliedKitta") or 0))
+
+        is_explicit_not_allotted = (
+            "NOT ALLOT" in status_upper
+            or "NOT_ALLOT" in status_upper
+            or "UNALLOT" in status_upper
+            or (received_int == 0 and "SHARED_RESULT" in stage_name)
+        )
+        is_allotted = (
+            (received_int is not None and received_int > 0)
+            or ("ALLOT" in status_upper and not is_explicit_not_allotted)
+        )
+        is_pending = (
+            not is_allotted
+            and not is_explicit_not_allotted
+            and (
+                stage_name in ("ALLOTMENT_DUMPED", "APPLIED", "VERIFIED")
+                or status_upper in ("VERIFIED", "UNVERIFIED", "BLOCKED_APPROVE", "CREATE_APPROVE", "BLOCKED")
+            )
+        )
+
+        if is_allotted:
+            final_kitta = received_int if (received_int is not None and received_int > 0) else (applied_kitta or 10)
+            detail_msg = f"Allotted {final_kitta} Kitta"
+            if status_desc:
+                detail_msg += f" ({status_desc})"
+            return {
+                "name": name,
+                "boid": boid,
+                "allotted": True,
+                "kitta": final_kitta,
+                "status": "ALLOTTED",
+                "message": detail_msg,
+            }
+
+        if is_explicit_not_allotted:
+            detail_msg = "Not Allotted"
+            if remark:
+                detail_msg += f" — {remark}"
+            elif status_desc:
+                detail_msg += f" ({status_desc})"
+            return {
+                "name": name,
+                "boid": boid,
+                "allotted": False,
+                "kitta": 0,
+                "status": "NOT_ALLOTTED",
+                "message": detail_msg,
+            }
+
+        if is_pending:
+            pending_msg = f"{status_name or 'Applied'} — Allotment result not published on Meroshare yet"
+            if remark:
+                pending_msg += f" ({remark})"
+            return {
+                "name": name,
+                "boid": boid,
+                "allotted": False,
+                "kitta": 0,
+                "status": "PENDING",
+                "message": pending_msg,
+            }
 
         return {
             "name": name,
             "boid": boid,
-            "allotted": allotted,
-            "kitta": allotted_kitta if allotted else 0,
-            "status": status_label,
-            "message": status_desc or status_name,
+            "allotted": False,
+            "kitta": 0,
+            "status": status_upper or "UNKNOWN",
+            "message": " — ".join(p for p in (status_name, status_desc, remark) if p) or "Checked",
         }
